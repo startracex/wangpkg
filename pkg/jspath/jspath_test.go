@@ -191,6 +191,9 @@ func TestValidFieldName(t *testing.T) {
 	}{
 		{"simple", "field", true},
 		{"with underscore", "_field", true},
+		{"with dollar", "$field", true},
+		{"dollar only", "$", true},
+		{"dollar schema", "$schema", true},
 		{"with numbers", "field123", true},
 		{"starting with underscore", "_", true},
 		{"unicode letter", "你干嘛嗨哟", true},

@@ -182,7 +182,7 @@ func ValidFieldName(s string) bool {
 	}
 
 	for i, r := range s {
-		if r == '_' || unicode.IsLetter(r) {
+		if r == '_' || r == '$' || unicode.IsLetter(r) {
 			continue
 		}
 
