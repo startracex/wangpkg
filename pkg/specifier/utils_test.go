@@ -37,6 +37,50 @@ func TestCutScheme(t *testing.T) {
 	}
 }
 
+func TestParseSCP(t *testing.T) {
+	tests := []struct {
+		name     string
+		in       string
+		wantOK   bool
+		wantUser string
+		wantHost string
+		wantPath string
+		wantFlag string
+	}{
+		{name: "git address", in: "git@github.com:user/repo.git", wantOK: true, wantUser: "git", wantHost: "github.com", wantPath: "user/repo.git"},
+		{name: "with commit", in: "git@github.com:user/repo.git#main", wantOK: true, wantUser: "git", wantHost: "github.com", wantPath: "user/repo.git", wantFlag: "main"},
+		{name: "with semver", in: "git@github.com:user/repo.git#semver:^1.0.0", wantOK: true, wantUser: "git", wantHost: "github.com", wantPath: "user/repo.git", wantFlag: "semver:^1.0.0"},
+		{name: "url is not scp", in: "ssh://git@github.com/user/repo.git"},
+		{name: "https is not scp", in: "https://github.com/user/repo.git"},
+		{name: "range is not scp", in: "^1.2.3"},
+		{name: "version is not scp", in: "foo@1.0.0"},
+		{name: "scoped name is not scp", in: "@scope/pkg"},
+		{name: "alias with scp is not scp", in: "alias@git@github.com:user/repo.git"},
+		{name: "host without a dot is not scp", in: "git@gitlab:user/repo.git"},
+		{name: "localhost is not scp", in: "git@localhost:user/repo.git"},
+		{name: "scheme is not scp", in: "alias@npm:@scope/pkg"},
+		{name: "no path", in: "git@github.com:repo.git"},
+		{name: "empty", in: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			addr, ok := parseSCP(tt.in)
+			if ok != tt.wantOK {
+				t.Fatalf("parseSCP(%q) ok = %v, want %v", tt.in, ok, tt.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if addr.user != tt.wantUser || addr.host != tt.wantHost || addr.path != tt.wantPath || addr.flag != tt.wantFlag {
+				t.Errorf("parseSCP(%q) = (%q,%q,%q,%q), want (%q,%q,%q,%q)",
+					tt.in, addr.user, addr.host, addr.path, addr.flag,
+					tt.wantUser, tt.wantHost, tt.wantPath, tt.wantFlag)
+			}
+		})
+	}
+}
+
 func TestSplitGitRequest(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -185,6 +229,7 @@ func TestSplitAlias(t *testing.T) {
 		{name: "scoped name without alias", in: "@scope/pkg", wantAlias: "", wantReal: "@scope/pkg"},
 		{name: "incomplete scope", in: "@x", wantAlias: "", wantReal: "@x"},
 		{name: "scoped alias with version", in: "@scope/pkg@1.0.0", wantAlias: "", wantReal: "@scope/pkg@1.0.0"},
+		{name: "alias with scp address", in: "alias@git@github.com:user/repo.git", wantAlias: "alias", wantReal: "git@github.com:user/repo.git"},
 	}
 
 	for _, tt := range tests {

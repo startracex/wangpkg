@@ -42,6 +42,9 @@ func (x Parser) joinGitURL(p, s, r string) *url.URL {
 
 // Parse parses a request of the form "alias@request" or a plain request.
 func (x Parser) Parse(request string) (Specifier, error) {
+	if _, ok := parseSCP(request); ok {
+		return x.ParseWithAlias(request, "")
+	}
 	alias, real := splitAlias(request)
 	return x.ParseWithAlias(real, alias)
 }
@@ -52,6 +55,22 @@ func (x Parser) ParseWithAlias(request, alias string) (Specifier, error) {
 		return &LinkSpecifier{
 			Path:  pathutil.PrettyPath(request),
 			alias: alias,
+		}, nil
+	}
+
+	if addr, ok := parseSCP(request); ok {
+		gitFlag, subpath := ParseGitFragment(addr.flag)
+		return &GitSpecifier{
+			URL: &url.URL{
+				Scheme: "ssh",
+				User:   url.User(addr.user),
+				Host:   addr.host,
+				Path:   "/" + addr.path,
+			},
+			SCP:     addr.user + "@" + addr.host + ":" + addr.path,
+			Subpath: subpath,
+			GitFlag: gitFlag,
+			alias:   alias,
 		}, nil
 	}
 

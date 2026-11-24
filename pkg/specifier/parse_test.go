@@ -260,6 +260,42 @@ func TestParse(t *testing.T) {
 		},
 
 		{
+			name:  "scp-like git specifier",
+			input: "git@github.com:user/repo.git",
+			expected: &GitSpecifier{
+				URL: mustParseURL("ssh://git@github.com/user/repo.git"),
+				SCP: "git@github.com:user/repo.git",
+			},
+		},
+		{
+			name:  "scp-like git specifier with alias",
+			input: "alias@git@github.com:user/repo.git",
+			expected: &GitSpecifier{
+				URL:   mustParseURL("ssh://git@github.com/user/repo.git"),
+				SCP:   "git@github.com:user/repo.git",
+				alias: "alias",
+			},
+		},
+		{
+			name:  "scp-like git specifier with commit",
+			input: "git@github.com:user/repo.git#main",
+			expected: &GitSpecifier{
+				URL:    mustParseURL("ssh://git@github.com/user/repo.git"),
+				SCP:    "git@github.com:user/repo.git",
+				Commit: "main",
+			},
+		},
+		{
+			name:  "scp-like git specifier with subpath and semver",
+			input: "git@github.com:user/repo.git#path:/packages/foo&semver:^1.0.0",
+			expected: &GitSpecifier{
+				URL:     mustParseURL("ssh://git@github.com/user/repo.git"),
+				SCP:     "git@github.com:user/repo.git",
+				Subpath: "packages/foo",
+				Semver:  "^1.0.0",
+			},
+		},
+		{
 			name:  "url specifier",
 			input: "https://example.com/package.tar.gz",
 			expected: &URLSpecifier{

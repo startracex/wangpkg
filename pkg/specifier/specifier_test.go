@@ -263,6 +263,22 @@ func TestGitSpecifier(t *testing.T) {
 		}
 	})
 
+	t.Run("scp address keeps its original form", func(t *testing.T) {
+		x := &GitSpecifier{SCP: "git@github.com:user/repo.git", Commit: "abc123"}
+		if got := x.Namespace(); got != "git@github.com:user/repo.git" {
+			t.Errorf("Namespace() = %q", got)
+		}
+		if got := x.String(); got != "git@github.com:user/repo.git#abc123" {
+			t.Errorf("String() = %q", got)
+		}
+		if got := x.WithAlias("alias"); got.SCP != "git@github.com:user/repo.git" || got.Alias() != "alias" {
+			t.Errorf("WithAlias() = %+v", got)
+		}
+		if got := x.WithCommit("def456").String(); got != "git@github.com:user/repo.git#def456" {
+			t.Errorf("WithCommit().String() = %q", got)
+		}
+	})
+
 	t.Run("with commit keeps the subpath", func(t *testing.T) {
 		x := &GitSpecifier{Provider: "github", User: "user", Repo: "repo", Subpath: "packages/foo", Semver: "^1.0.0"}
 		next := x.WithCommit("abc123")

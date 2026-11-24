@@ -91,6 +91,39 @@ func cutScheme(s string) (string, string) {
 	return "", s
 }
 
+// scpAddress is the parsed form of an scp-like git address such as "git@github.com:user/repo.git".
+type scpAddress struct {
+	user string
+	host string
+	path string
+	flag string
+}
+
+// parseSCP splits an scp-like "user@host:path(#flag)?" address, reporting false for URLs, plain ranges and anything else that is not an SSH address.
+func parseSCP(s string) (scpAddress, bool) {
+	at := strings.IndexByte(s, '@')
+	if at <= 0 || strings.ContainsAny(s[:at], "/\\") {
+		return scpAddress{}, false
+	}
+
+	rest := s[at+1:]
+	colon := strings.IndexByte(rest, ':')
+	if colon <= 0 {
+		return scpAddress{}, false
+	}
+
+	host := rest[:colon]
+	if strings.ContainsAny(host, "/\\@") || !strings.Contains(host, ".") {
+		return scpAddress{}, false
+	}
+
+	path, flag, _ := strings.Cut(rest[colon+1:], "#")
+	if !strings.Contains(path, "/") {
+		return scpAddress{}, false
+	}
+	return scpAddress{user: s[:at], host: host, path: path, flag: flag}, true
+}
+
 // splitGitRequest splits "user/repo(/sub/path)?(#flag)?" into its parts, returning empties when the request does not start with two non-empty segments.
 func splitGitRequest(s string) (user, repo, subpath, flag string) {
 	if s == "" {
@@ -182,6 +215,11 @@ func splitAlias(s string) (alias, real string) {
 		}
 
 		right := s[i+1:]
+		// "alias@git@host:path": keep the scp address whole instead of reading "host:path"
+		// as a scheme.
+		if _, ok := parseSCP(right); ok {
+			return s[:i], right
+		}
 		if scheme, _ := cutScheme(right); scheme != "" {
 			return s[:i], right
 		}

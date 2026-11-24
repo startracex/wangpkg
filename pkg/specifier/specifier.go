@@ -190,6 +190,7 @@ func (x *URLSpecifier) WithAlias(alias string) *URLSpecifier {
 
 type GitSpecifier struct {
 	URL      *url.URL
+	SCP      string
 	alias    string
 	Provider string
 	Repo     string
@@ -210,6 +211,9 @@ func (x *GitSpecifier) base() string {
 			s += "/" + x.Subpath
 		}
 		return s
+	}
+	if x.SCP != "" {
+		return x.SCP
 	}
 	if x.URL == nil {
 		return ""
@@ -245,6 +249,7 @@ func (x *GitSpecifier) Alias() string {
 func (x *GitSpecifier) WithAlias(alias string) *GitSpecifier {
 	return &GitSpecifier{
 		URL:      x.URL,
+		SCP:      x.SCP,
 		alias:    alias,
 		Provider: x.Provider,
 		Repo:     x.Repo,
@@ -258,6 +263,7 @@ func (x *GitSpecifier) WithAlias(alias string) *GitSpecifier {
 func (x *GitSpecifier) WithCommit(commit string) *GitSpecifier {
 	return &GitSpecifier{
 		URL:      x.URL,
+		SCP:      x.SCP,
 		alias:    x.alias,
 		Provider: x.Provider,
 		Repo:     x.Repo,
