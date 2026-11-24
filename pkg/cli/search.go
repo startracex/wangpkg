@@ -17,7 +17,7 @@ import (
 var SearchCommand = &cli.Command{
 	Name:      "search",
 	Usage:     "Search for packages",
-	ArgsUsage: "search [term...]",
+	ArgsUsage: "[term...]",
 	Flags: []cli.Flag{
 		flagSize,
 	},

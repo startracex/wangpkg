@@ -27,8 +27,8 @@ import (
 
 var PublishCommand = &cli.Command{
 	Name:      "publish",
-	Usage:     "Publish select packages to registry",
-	ArgsUsage: "[args...]",
+	Usage:     "Publish selected packages to registry",
+	ArgsUsage: "[filter...]",
 	Flags: []cli.Flag{
 		flagFilter,
 		flagRecursive,

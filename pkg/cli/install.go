@@ -27,9 +27,10 @@ import (
 )
 
 var InstallCommand = &cli.Command{
-	Name:    "install",
-	Aliases: []string{"i", "add"},
-	Usage:   "Install packages",
+	Name:      "install",
+	Aliases:   []string{"i", "add"},
+	Usage:     "Install packages",
+	ArgsUsage: "[specifier...]",
 	Flags: []cli.Flag{
 		flagFilter,
 		flagRecursive,

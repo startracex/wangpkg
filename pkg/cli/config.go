@@ -12,7 +12,7 @@ import (
 var ConfigCommand = &cli.Command{
 	Name:      "config",
 	Usage:     "Manage configuration",
-	ArgsUsage: "config <command>",
+	ArgsUsage: "<command>",
 	Subcommands: []*cli.Command{
 		{
 			Name:  "list",

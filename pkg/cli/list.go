@@ -14,8 +14,9 @@ import (
 )
 
 var ListCommand = &cli.Command{
-	Name:  "list",
-	Usage: "List packages",
+	Name:    "list",
+	Aliases: []string{"ls"},
+	Usage:   "List packages",
 	Flags: []cli.Flag{
 		flagFilter,
 		flagRecursive,

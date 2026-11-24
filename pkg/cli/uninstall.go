@@ -14,9 +14,10 @@ import (
 )
 
 var RemoveCommand = &cli.Command{
-	Name:    "uninstall",
-	Aliases: []string{"remove", "rm", "uni"},
-	Usage:   "Uninstall dependencies",
+	Name:      "uninstall",
+	Aliases:   []string{"remove", "rm", "un"},
+	Usage:     "Uninstall dependencies",
+	ArgsUsage: "<specifier...>",
 	Flags: []cli.Flag{
 		flagFilter,
 		flagRecursive,

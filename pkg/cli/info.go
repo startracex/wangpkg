@@ -23,7 +23,7 @@ import (
 var InfoCommand = &cli.Command{
 	Name:      "info",
 	Usage:     "Get information about a package",
-	ArgsUsage: "info <package specifier> [path.to.field]",
+	ArgsUsage: "<specifier> [path.to.field]",
 	Action: func(ctx *cli.Context) error {
 		cwd, err := os.Getwd()
 		if err != nil {

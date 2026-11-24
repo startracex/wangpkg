@@ -10,7 +10,7 @@ import (
 
 var CreateCommand = &cli.Command{
 	Name:      "create",
-	Usage:     "Download and run a bin defined in a package",
+	Usage:     "Create a package by running its initializer",
 	ArgsUsage: "[args...]",
 	Action: func(ctx *cli.Context) error {
 		cwd, err := os.Getwd()

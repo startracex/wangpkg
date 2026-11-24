@@ -20,8 +20,8 @@ import (
 
 var PackCommand = &cli.Command{
 	Name:      "pack",
-	Usage:     "Pack select packages into tarballs",
-	ArgsUsage: "[args...]",
+	Usage:     "Pack selected packages into tarballs",
+	ArgsUsage: "[filter...]",
 	Flags: []cli.Flag{
 		flagFilter,
 		flagRecursive,

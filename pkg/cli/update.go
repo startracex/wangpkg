@@ -7,9 +7,10 @@ import (
 )
 
 var UpdateCommand = &cli.Command{
-	Name:    "update",
-	Aliases: []string{"u"},
-	Usage:   "Update dependencies",
+	Name:      "update",
+	Aliases:   []string{"up"},
+	Usage:     "Update dependencies",
+	ArgsUsage: "[specifier...]",
 	Flags: []cli.Flag{
 		flagFilter,
 		flagRecursive,

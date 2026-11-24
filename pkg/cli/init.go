@@ -16,7 +16,7 @@ import (
 var InitCommand = &cli.Command{
 	Name:      "init",
 	Usage:     "Initialize a package",
-	ArgsUsage: "init [path]",
+	ArgsUsage: "[path]",
 	Action: func(ctx *cli.Context) error {
 		cwd, err := os.Getwd()
 		if err != nil {
