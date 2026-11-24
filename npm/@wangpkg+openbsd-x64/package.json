@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/openbsd-x64",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "The openbsd-x64 (openbsd-amd64) binary for wangpkg.",
     "exports": {
         ".": "./wangpkg",

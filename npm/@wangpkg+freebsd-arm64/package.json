@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/freebsd-arm64",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "The freebsd-arm64 binary for wangpkg.",
     "exports": {
         ".": "./wangpkg",
