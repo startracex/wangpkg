@@ -37,31 +37,101 @@ func TestCutScheme(t *testing.T) {
 	}
 }
 
-func TestSplitUserRepoFlag(t *testing.T) {
+func TestSplitGitRequest(t *testing.T) {
 	tests := []struct {
-		name     string
-		in       string
-		wantUser string
-		wantRepo string
-		wantFlag string
+		name        string
+		in          string
+		wantUser    string
+		wantRepo    string
+		wantSubpath string
+		wantFlag    string
 	}{
 		{name: "user and repo", in: "user/repo", wantUser: "user", wantRepo: "repo"},
 		{name: "with commit flag", in: "user/repo#commit", wantUser: "user", wantRepo: "repo", wantFlag: "commit"},
 		{name: "with semver flag", in: "user/repo#semver:^1.0.0", wantUser: "user", wantRepo: "repo", wantFlag: "semver:^1.0.0"},
-		{name: "empty", in: "", wantUser: "", wantRepo: "", wantFlag: ""},
-		{name: "no slash", in: "user", wantUser: "", wantRepo: "", wantFlag: ""},
-		{name: "leading slash", in: "/repo", wantUser: "", wantRepo: "", wantFlag: ""},
-		{name: "trailing slash", in: "user/", wantUser: "", wantRepo: "", wantFlag: ""},
-		{name: "too many slashes", in: "a/b/c", wantUser: "", wantRepo: "", wantFlag: ""},
-		{name: "empty flag", in: "user/repo#", wantUser: "user", wantRepo: "repo", wantFlag: ""},
+		{name: "with subpath", in: "user/repo/packages/foo", wantUser: "user", wantRepo: "repo", wantSubpath: "packages/foo"},
+		{name: "with subpath and flag", in: "user/repo/packages/foo#commit", wantUser: "user", wantRepo: "repo", wantSubpath: "packages/foo", wantFlag: "commit"},
+		{name: "trailing subpath slash", in: "user/repo/sub/", wantUser: "user", wantRepo: "repo", wantSubpath: "sub"},
+		{name: "empty", in: "", wantUser: "", wantRepo: "", wantSubpath: "", wantFlag: ""},
+		{name: "no slash", in: "user", wantUser: "", wantRepo: "", wantSubpath: "", wantFlag: ""},
+		{name: "leading slash", in: "/repo", wantUser: "", wantRepo: "", wantSubpath: "", wantFlag: ""},
+		{name: "trailing slash", in: "user/", wantUser: "", wantRepo: "", wantSubpath: "", wantFlag: ""},
+		{name: "empty flag", in: "user/repo#", wantUser: "user", wantRepo: "repo", wantSubpath: "", wantFlag: ""},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			user, repo, flag := splitUserRepoFlag(tt.in)
-			if user != tt.wantUser || repo != tt.wantRepo || flag != tt.wantFlag {
-				t.Errorf("splitUserRepoFlag(%q) = (%q,%q,%q), want (%q,%q,%q)",
-					tt.in, user, repo, flag, tt.wantUser, tt.wantRepo, tt.wantFlag)
+			user, repo, subpath, flag := splitGitRequest(tt.in)
+			if user != tt.wantUser || repo != tt.wantRepo || subpath != tt.wantSubpath || flag != tt.wantFlag {
+				t.Errorf("splitGitRequest(%q) = (%q,%q,%q,%q), want (%q,%q,%q,%q)",
+					tt.in, user, repo, subpath, flag, tt.wantUser, tt.wantRepo, tt.wantSubpath, tt.wantFlag)
+			}
+		})
+	}
+}
+
+func TestParseGitFragment(t *testing.T) {
+	tests := []struct {
+		name        string
+		in          string
+		wantCommit  string
+		wantSemver  string
+		wantSubpath string
+	}{
+		{name: "empty", in: ""},
+		{name: "commit", in: "abcdef", wantCommit: "abcdef"},
+		{name: "semver", in: "semver:^1.0.0", wantSemver: "^1.0.0"},
+		{name: "subpath only", in: "path:/packages/foo", wantSubpath: "packages/foo"},
+		{name: "subpath after commit", in: "abcdef&path:/packages/foo", wantCommit: "abcdef", wantSubpath: "packages/foo"},
+		{name: "subpath before commit", in: "path:/packages/foo&abcdef", wantCommit: "abcdef", wantSubpath: "packages/foo"},
+		{name: "subpath before semver", in: "path:sub&semver:^1.0.0", wantSemver: "^1.0.0", wantSubpath: "sub"},
+		{name: "nested subpath without leading slash", in: "path:a/b", wantSubpath: "a/b"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gf, subpath := ParseGitFragment(tt.in)
+			if gf.Commit != tt.wantCommit || gf.Semver != tt.wantSemver || subpath != tt.wantSubpath {
+				t.Errorf("ParseGitFragment(%q) = (%q,%q,%q), want (%q,%q,%q)",
+					tt.in, gf.Commit, gf.Semver, subpath, tt.wantCommit, tt.wantSemver, tt.wantSubpath)
+			}
+		})
+	}
+}
+
+func TestSplitRegistry(t *testing.T) {
+	tests := []struct {
+		name        string
+		in          string
+		allow       bool
+		wantName    string
+		wantVersion string
+		wantSubpath string
+		wantOK      bool
+	}{
+		{name: "scoped without subpath", in: "@scope/pkg", wantName: "@scope/pkg", wantOK: true},
+		{name: "scoped with subpath", in: "@scope/pkg/path/to.js", allow: true, wantName: "@scope/pkg", wantSubpath: "path/to.js", wantOK: true},
+		{name: "scoped with version and subpath", in: "@scope/pkg@1.0.0/a.js", allow: true, wantName: "@scope/pkg", wantVersion: "1.0.0", wantSubpath: "a.js", wantOK: true},
+		{name: "scoped with trailing slash", in: "@scope/pkg/", allow: true, wantName: "@scope/pkg", wantOK: true},
+		{name: "scoped subpath disallowed", in: "@scope/pkg/sub", wantName: "@scope/pkg/sub", wantOK: true},
+		{name: "unscoped without subpath", in: "pkg", wantName: "pkg", wantOK: true},
+		{name: "unscoped with version", in: "pkg@1.0.0", wantName: "pkg", wantVersion: "1.0.0", wantOK: true},
+		{name: "unscoped with subpath", in: "pkg/lib/index.js", allow: true, wantName: "pkg", wantSubpath: "lib/index.js", wantOK: true},
+		{name: "unscoped with version and subpath", in: "pkg@1.0.0/a.js", allow: true, wantName: "pkg", wantVersion: "1.0.0", wantSubpath: "a.js", wantOK: true},
+		{name: "unscoped subpath disallowed", in: "pkg/lib/index.js", wantOK: false},
+		{name: "version only", in: "@1.0.0", wantName: "@1.0.0", wantOK: true},
+		{name: "incomplete scope", in: "@scope", wantName: "@scope", wantOK: true},
+		{name: "scoped with trailing at", in: "@scope/pkg@", allow: true, wantName: "@scope/pkg", wantOK: true},
+		{name: "empty", in: "", wantOK: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			name, version, subpath, ok := splitRegistry(tt.in, tt.allow)
+			if name != tt.wantName || version != tt.wantVersion || subpath != tt.wantSubpath || ok != tt.wantOK {
+				t.Errorf("splitRegistry(%q,%v) = (%q,%q,%q,%v), want (%q,%q,%q,%v)",
+					tt.in, tt.allow, name, version, subpath, ok,
+					tt.wantName, tt.wantVersion, tt.wantSubpath, tt.wantOK)
 			}
 		})
 	}

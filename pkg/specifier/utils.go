@@ -35,6 +35,9 @@ func DefaultAlias(s Specifier) string {
 	case *FileSpecifier:
 		return pathBaseName(v.Path)
 	case *GitSpecifier:
+		if v.Subpath != "" {
+			return pathBaseName(v.Subpath)
+		}
 		if v.Repo != "" {
 			return v.Repo
 		}
@@ -88,23 +91,51 @@ func cutScheme(s string) (string, string) {
 	return "", s
 }
 
-// splitUserRepoFlag splits "user/repo#flag" into its three parts, returning empties when the request is not exactly one slash.
-func splitUserRepoFlag(s string) (string, string, string) {
+// splitGitRequest splits "user/repo(/sub/path)?(#flag)?" into its parts, returning empties when the request does not start with two non-empty segments.
+func splitGitRequest(s string) (user, repo, subpath, flag string) {
 	if s == "" {
-		return "", "", ""
+		return "", "", "", ""
 	}
 
 	before, after, _ := strings.Cut(s, "#")
 
-	slash := strings.IndexByte(before, '/')
-	if slash <= 0 || slash == len(before)-1 {
-		return "", "", ""
+	user, rest, ok := strings.Cut(before, "/")
+	if !ok || user == "" {
+		return "", "", "", ""
 	}
-	if strings.Count(before, "/") != 1 {
-		return "", "", ""
+	repo, sub, _ := strings.Cut(rest, "/")
+	if repo == "" {
+		return "", "", "", ""
 	}
 
-	return before[:slash], before[slash+1:], after
+	return user, repo, strings.Trim(sub, "/"), after
+}
+
+// splitRegistry splits "(@scope/)?name(@version)?(/sub/path)?" into its parts.
+func splitRegistry(s string, allowSubpath bool) (name, version, subpath string, ok bool) {
+	if s == "" {
+		return "", "", "", false
+	}
+
+	head := s
+	start := 0
+	if s[0] == '@' {
+		if slash := strings.IndexByte(s, '/'); slash >= 0 {
+			start = slash + 1
+		}
+	}
+	if allowSubpath {
+		if slash := strings.IndexByte(s[start:], '/'); slash >= 0 {
+			slash += start
+			head, subpath = s[:slash], s[slash+1:]
+		}
+	}
+
+	name, version = splitNameVersion(head)
+	if name == "" {
+		return "", "", "", false
+	}
+	return name, version, subpath, true
 }
 
 // splitNameVersion splits "name@version" at the last @, returning empties when the name looks like a path rather than a package name.

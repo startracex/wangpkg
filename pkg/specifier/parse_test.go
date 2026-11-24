@@ -87,6 +87,54 @@ func TestParse(t *testing.T) {
 		},
 
 		{
+			name:  "request specifier with subpath",
+			input: "@scope/pkg/path/to.js",
+			expected: &RegistrySpecifier{
+				Scheme:  "npm",
+				Name:    "@scope/pkg",
+				Subpath: "path/to.js",
+			},
+		},
+		{
+			name:  "request specifier with version and subpath",
+			input: "@scope/pkg@5.6.7/path/to.js",
+			expected: &RegistrySpecifier{
+				Scheme:  "npm",
+				Name:    "@scope/pkg",
+				Version: "5.6.7",
+				Subpath: "path/to.js",
+			},
+		},
+		{
+			name:  "request specifier with proto and subpath",
+			input: "jsr:@scope/pkg/sub/mod.ts",
+			expected: &RegistrySpecifier{
+				Scheme:  "jsr",
+				Name:    "@scope/pkg",
+				Subpath: "sub/mod.ts",
+			},
+		},
+		{
+			name:  "unscoped request specifier with proto and subpath",
+			input: "npm:pkg/lib/index.js",
+			expected: &RegistrySpecifier{
+				Scheme:  "npm",
+				Name:    "pkg",
+				Subpath: "lib/index.js",
+			},
+		},
+		{
+			name:  "request specifier with alias, proto, version and subpath",
+			input: "alias@npm:@scope/pkg@5.6.7/path/to.js",
+			expected: &RegistrySpecifier{
+				Scheme:  "npm",
+				Name:    "@scope/pkg",
+				Version: "5.6.7",
+				Subpath: "path/to.js",
+				alias:   "alias",
+			},
+		},
+		{
 			name:  "git specifier",
 			input: "user/repo",
 			expected: &GitSpecifier{
@@ -131,6 +179,53 @@ func TestParse(t *testing.T) {
 		},
 
 		{
+			name:  "git specifier with subpath",
+			input: "user/repo/packages/foo",
+			expected: &GitSpecifier{
+				Provider: "github",
+				URL:      defaultParser.joinGitURL("github", "user", "repo"),
+				User:     "user",
+				Repo:     "repo",
+				Subpath:  "packages/foo",
+			},
+		},
+		{
+			name:  "git specifier with subpath and commit",
+			input: "user/repo/packages/foo#commit",
+			expected: &GitSpecifier{
+				Provider: "github",
+				URL:      defaultParser.joinGitURL("github", "user", "repo"),
+				User:     "user",
+				Repo:     "repo",
+				Subpath:  "packages/foo",
+				Commit:   "commit",
+			},
+		},
+		{
+			name:  "git specifier with path fragment",
+			input: "user/repo#path:/packages/foo",
+			expected: &GitSpecifier{
+				Provider: "github",
+				URL:      defaultParser.joinGitURL("github", "user", "repo"),
+				User:     "user",
+				Repo:     "repo",
+				Subpath:  "packages/foo",
+			},
+		},
+		{
+			name:  "git specifier with provider and subpath",
+			input: "gitlab:user/repo/packages/foo",
+			expected: &GitSpecifier{
+				Provider: "gitlab",
+				URL:      defaultParser.joinGitURL("gitlab", "user", "repo"),
+				User:     "user",
+				Repo:     "repo",
+				Subpath:  "packages/foo",
+				GitFlag:  GitFlag{},
+			},
+		},
+
+		{
 			name:  "git+https specifier",
 			input: "git+https://github.com/user/repo.git",
 			expected: &GitSpecifier{
@@ -144,6 +239,23 @@ func TestParse(t *testing.T) {
 			expected: &GitSpecifier{
 				URL:    mustParseURL("https://github.com/user/repo.git#commit"),
 				Commit: "commit",
+			},
+		},
+		{
+			name:  "git+https specifier with subpath",
+			input: "git+https://github.com/user/repo.git#path:/packages/foo",
+			expected: &GitSpecifier{
+				URL:     mustParseURL("https://github.com/user/repo.git#path:/packages/foo"),
+				Subpath: "packages/foo",
+			},
+		},
+		{
+			name:  "git+https specifier with subpath and commit",
+			input: "git+https://github.com/user/repo.git#path:/packages/foo&abcdef",
+			expected: &GitSpecifier{
+				URL:     mustParseURL("https://github.com/user/repo.git#path:/packages/foo&abcdef"),
+				Subpath: "packages/foo",
+				Commit:  "abcdef",
 			},
 		},
 

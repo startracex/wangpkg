@@ -105,6 +105,14 @@ func (r *Resolver) ResolveURLSpecifier(spec *specifier.URLSpecifier) (*manifest.
 	return m, spec, nil
 }
 
+// gitPkgDir returns the directory of the package inside a commit checkout.
+func gitPkgDir(dest, subpath string) string {
+	if subpath == "" {
+		return dest
+	}
+	return filepath.Join(dest, filepath.FromSlash(subpath))
+}
+
 // ResolveGitSpecifier clones or updates a git dependency and pins the commit.
 func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.Manifest, *specifier.GitSpecifier, error) {
 	if spec.URL == nil {
@@ -133,9 +141,9 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 	}
 
 	if spec.Commit != "" {
-		dest := r.Storage.GitDir(spec.Commit)
-		if _, err := os.Stat(filepath.Join(dest, "package.json")); err == nil {
-			m, err := manifest.ReadFile(filepath.Join(dest, "package.json"))
+		pkgDir := gitPkgDir(r.Storage.GitDir(spec.Commit), spec.Subpath)
+		if _, err := os.Stat(filepath.Join(pkgDir, "package.json")); err == nil {
+			m, err := manifest.ReadFile(filepath.Join(pkgDir, "package.json"))
 			if err != nil {
 				return nil, nil, fmt.Errorf("read package.json from git checkout %s: %w", spec.Commit, err)
 			}
@@ -186,7 +194,7 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 	}
 	commit := strings.TrimSpace(string(commitOut))
 	dest := r.Storage.GitDir(commit)
-	if _, err := os.Stat(filepath.Join(dest, "package.json")); err != nil {
+	if _, err := os.Stat(dest); err != nil {
 		_ = os.RemoveAll(dest)
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			return nil, nil, fmt.Errorf("create git store dir: %w", err)
@@ -203,9 +211,9 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 		}
 	}
 
-	m, err := manifest.ReadFile(filepath.Join(dest, "package.json"))
+	m, err := manifest.ReadFile(filepath.Join(gitPkgDir(dest, spec.Subpath), "package.json"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("read package.json from git checkout %s: %w", commit, err)
+		return nil, nil, fmt.Errorf("read package.json at %q from git checkout %s: %w", spec.Subpath, commit, err)
 	}
 	return m, spec.WithCommit(commit), nil
 }

@@ -16,6 +16,20 @@ func TestRegistrySpecifier(t *testing.T) {
 		}
 	})
 
+	t.Run("string with subpath", func(t *testing.T) {
+		x := &RegistrySpecifier{Scheme: "npm", Name: "@scope/pkg", Subpath: "path/to.js"}
+		if got := x.String(); got != "npm:@scope/pkg/path/to.js" {
+			t.Errorf("String() = %q, want npm:@scope/pkg/path/to.js", got)
+		}
+		x.Version = "1.2.3"
+		if got := x.String(); got != "npm:@scope/pkg@1.2.3/path/to.js" {
+			t.Errorf("String() = %q, want npm:@scope/pkg@1.2.3/path/to.js", got)
+		}
+		if got := x.Namespace(); got != "npm:@scope/pkg" {
+			t.Errorf("Namespace() = %q, want npm:@scope/pkg", got)
+		}
+	})
+
 	t.Run("string with and without version", func(t *testing.T) {
 		x := &RegistrySpecifier{Scheme: "npm", Name: "pkg"}
 		if got := x.String(); got != "npm:pkg" {
@@ -53,16 +67,30 @@ func TestRegistrySpecifier(t *testing.T) {
 	})
 
 	t.Run("with version keeps scheme, name and alias", func(t *testing.T) {
-		x := &RegistrySpecifier{Scheme: "jsr", Name: "@scope/pkg", alias: "aliased"}
+		x := &RegistrySpecifier{Scheme: "jsr", Name: "@scope/pkg", Subpath: "sub/mod.ts", alias: "aliased"}
 		next := x.WithVersion("2.0.0")
 		if next.Version != "2.0.0" {
 			t.Errorf("Version = %q", next.Version)
 		}
-		if next.Scheme != "jsr" || next.Name != "@scope/pkg" {
+		if next.Scheme != "jsr" || next.Name != "@scope/pkg" || next.Subpath != "sub/mod.ts" {
 			t.Errorf("WithVersion lost fields: %+v", next)
 		}
 		if next.Alias() != "aliased" {
 			t.Errorf("Alias() = %q, want aliased", next.Alias())
+		}
+	})
+
+	t.Run("with alias keeps subpath", func(t *testing.T) {
+		x := &RegistrySpecifier{Scheme: "npm", Name: "@scope/pkg", Version: "1.0.0", Subpath: "path/to.js"}
+		aliased, ok := WithAlias(x, "aliased").(*RegistrySpecifier)
+		if !ok {
+			t.Fatalf("WithAlias returned %T", WithAlias(x, "aliased"))
+		}
+		if aliased.Subpath != "path/to.js" || aliased.Name != "@scope/pkg" || aliased.Version != "1.0.0" {
+			t.Errorf("WithAlias lost fields: %+v", aliased)
+		}
+		if aliased.Alias() != "aliased" {
+			t.Errorf("Alias() = %q, want aliased", aliased.Alias())
 		}
 	})
 }
@@ -199,6 +227,52 @@ func TestGitSpecifier(t *testing.T) {
 			t.Errorf("String() = %q", got)
 		}
 	})
+
+	t.Run("provider subpath is a path segment", func(t *testing.T) {
+		x := &GitSpecifier{Provider: "github", User: "user", Repo: "repo", Subpath: "packages/foo", Commit: "abc123"}
+		if got := x.Namespace(); got != "github:user/repo/packages/foo" {
+			t.Errorf("Namespace() = %q", got)
+		}
+		if got := x.String(); got != "github:user/repo/packages/foo#abc123" {
+			t.Errorf("String() = %q", got)
+		}
+	})
+
+	t.Run("url subpath travels in the fragment", func(t *testing.T) {
+		u, err := url.Parse("https://github.com/user/repo.git")
+		if err != nil {
+			t.Fatalf("url.Parse: %v", err)
+		}
+		x := &GitSpecifier{URL: u, Subpath: "packages/foo", Commit: "abc123"}
+		if got := x.Namespace(); got != "https://github.com/user/repo.git" {
+			t.Errorf("Namespace() = %q", got)
+		}
+		if got := x.String(); got != "https://github.com/user/repo.git#path:packages/foo&abc123" {
+			t.Errorf("String() = %q", got)
+		}
+	})
+
+	t.Run("string does not repeat the url fragment", func(t *testing.T) {
+		u, err := url.Parse("https://github.com/user/repo.git#commit")
+		if err != nil {
+			t.Fatalf("url.Parse: %v", err)
+		}
+		x := &GitSpecifier{URL: u, Commit: "commit"}
+		if got := x.String(); got != "https://github.com/user/repo.git#commit" {
+			t.Errorf("String() = %q, want a single fragment", got)
+		}
+	})
+
+	t.Run("with commit keeps the subpath", func(t *testing.T) {
+		x := &GitSpecifier{Provider: "github", User: "user", Repo: "repo", Subpath: "packages/foo", Semver: "^1.0.0"}
+		next := x.WithCommit("abc123")
+		if next.Subpath != "packages/foo" {
+			t.Errorf("Subpath = %q, want packages/foo", next.Subpath)
+		}
+		if next.Commit != "abc123" || next.Semver != "" {
+			t.Errorf("WithCommit() = %+v", next.GitFlag)
+		}
+	})
 }
 
 func TestWorkspaceSpecifierWithoutNameIsRoundTripStable(t *testing.T) {
@@ -246,6 +320,10 @@ func TestParseThenStringIsStable(t *testing.T) {
 		"pkg",
 		"pkg@1.2.3",
 		"@scope/pkg@^1.0.0",
+		"@scope/pkg/path/to.js",
+		"@scope/pkg@1.0.0/path/to.js",
+		"jsr:@scope/pkg/sub/mod.ts",
+		"npm:pkg/lib/index.js",
 		"alias@npm:@scope/pkg@1.0.0",
 		"jsr:@scope/pkg",
 		"file:./local/pkg",
@@ -256,6 +334,11 @@ func TestParseThenStringIsStable(t *testing.T) {
 		"workspace:pkg@1.2.3",
 		"user/repo",
 		"user/repo#semver:^1.0.0",
+		"user/repo/packages/foo",
+		"user/repo/packages/foo#commit",
+		"user/repo#path:/packages/foo",
+		"git+https://github.com/user/repo.git#path:/packages/foo",
+		"git+https://github.com/user/repo.git#path:/packages/foo&abcdef",
 		"https://example.com/pkg.tar.gz",
 	}
 

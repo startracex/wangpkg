@@ -544,6 +544,9 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 			return "", nil, nil, fmt.Errorf("git dependency %s is not pinned to a commit", spec)
 		}
 		src := i.Storage.GitDir(spec.Commit)
+		if spec.Subpath != "" {
+			src = filepath.Join(src, filepath.FromSlash(spec.Subpath))
+		}
 		if !shouldStore {
 			return src, nil, nil, nil
 		}

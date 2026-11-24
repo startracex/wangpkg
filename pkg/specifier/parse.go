@@ -58,26 +58,32 @@ func (x Parser) ParseWithAlias(request, alias string) (Specifier, error) {
 	scheme, afterScheme := cutScheme(request)
 	switch scheme {
 	case "":
-		// (@scope/)?pkg(@version)?
-		name, version := splitNameVersion(request)
-		if name != "" {
+		// (@scope/)?pkg(@version)?(/sub/path)?
+		// Only a scoped name may carry a subpath; "user/repo" stays a repository shorthand.
+		name, version, subpath, ok := splitRegistry(request, strings.HasPrefix(request, "@"))
+		if ok {
 			return &RegistrySpecifier{
 				Scheme:  x.DefaultScheme,
 				Name:    name,
 				Version: version,
+				Subpath: subpath,
 				alias:   alias,
 			}, nil
 		}
 
-		// user/repo(#flag)?
-		user, repo, flag := splitUserRepoFlag(request)
+		// user/repo(/sub/path)?(#flag)?
+		user, repo, subpath, flag := splitGitRequest(request)
 		if user != "" && repo != "" {
-			gf := ParseGitFlag(flag)
+			gf, flagSubpath := ParseGitFragment(flag)
+			if flagSubpath != "" {
+				subpath = flagSubpath
+			}
 			return &GitSpecifier{
 				Provider: x.DefaultProvider,
 				URL:      x.joinGitURL(x.DefaultProvider, user, repo),
 				User:     user,
 				Repo:     repo,
+				Subpath:  subpath,
 				GitFlag:  gf,
 				alias:    alias,
 			}, nil
@@ -116,32 +122,42 @@ func (x Parser) ParseWithAlias(request, alias string) (Specifier, error) {
 			return nil, fmt.Errorf("%w: invalid git URL %q: %w", ErrCannotResolveRequest, request, err)
 		}
 
-		gf := ParseGitFlag(u.Fragment)
+		gf, subpath := ParseGitFragment(u.Fragment)
 		return &GitSpecifier{
 			URL:     u,
+			Subpath: subpath,
 			GitFlag: gf,
 			alias:   alias,
 		}, nil
 	}
 
-	name, version := splitNameVersion(afterScheme)
-	if name != "" {
+	// scheme:pkg(@version)?(/sub/path)? — a known git provider keeps "user/repo" semantics.
+	_, isProvider := x.Providers[scheme]
+	name, version, subpath, ok := splitRegistry(afterScheme, !isProvider)
+	if ok {
 		return &RegistrySpecifier{
 			alias:   alias,
 			Name:    name,
 			Version: version,
+			Subpath: subpath,
 			Scheme:  scheme,
 		}, nil
 	}
 
-	if user, repo, flag := splitUserRepoFlag(afterScheme); user != "" && repo != "" {
+	// provider:user/repo(/sub/path)?(#flag)?
+	if user, repo, subpath, flag := splitGitRequest(afterScheme); user != "" && repo != "" {
 		provider := scheme
+		gf, flagSubpath := ParseGitFragment(flag)
+		if flagSubpath != "" {
+			subpath = flagSubpath
+		}
 		return &GitSpecifier{
 			URL:      x.joinGitURL(provider, user, repo),
 			Provider: provider,
 			User:     user,
 			Repo:     repo,
-			GitFlag:  ParseGitFlag(flag),
+			Subpath:  subpath,
+			GitFlag:  gf,
 			alias:    alias,
 		}, nil
 	}

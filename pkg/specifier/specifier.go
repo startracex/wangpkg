@@ -1,7 +1,6 @@
 package specifier
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 )
@@ -26,6 +25,7 @@ type RegistrySpecifier struct {
 	alias   string
 	Name    string
 	Version string
+	Subpath string
 	Scheme  string
 }
 
@@ -38,10 +38,14 @@ func (x *RegistrySpecifier) Namespace() string {
 }
 
 func (x *RegistrySpecifier) String() string {
+	s := x.Namespace()
 	if x.Version != "" {
-		return x.Namespace() + "@" + x.Version
+		s += "@" + x.Version
 	}
-	return x.Namespace()
+	if x.Subpath != "" {
+		s += "/" + x.Subpath
+	}
+	return s
 }
 
 func (x *RegistrySpecifier) SplitName() (string, string) {
@@ -61,6 +65,7 @@ func (x *RegistrySpecifier) WithVersion(v string) *RegistrySpecifier {
 		Scheme:  x.Scheme,
 		Name:    x.Name,
 		Version: v,
+		Subpath: x.Subpath,
 		alias:   x.alias,
 	}
 }
@@ -189,6 +194,7 @@ type GitSpecifier struct {
 	Provider string
 	Repo     string
 	User     string
+	Subpath  string
 	GitFlag
 }
 
@@ -196,15 +202,40 @@ func (x *GitSpecifier) Type() string {
 	return TypeGit
 }
 
-func (x *GitSpecifier) Namespace() string {
+// base returns the repository identity without the ref fragment.
+func (x *GitSpecifier) base() string {
 	if x.Provider != "" {
-		return fmt.Sprintf("%s:%s/%s", x.Provider, x.User, x.Repo)
+		s := x.Provider + ":" + x.User + "/" + x.Repo
+		if x.Subpath != "" {
+			s += "/" + x.Subpath
+		}
+		return s
 	}
-	return x.URL.String()
+	if x.URL == nil {
+		return ""
+	}
+	u := *x.URL
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
+}
+
+func (x *GitSpecifier) Namespace() string {
+	return x.base()
 }
 
 func (x *GitSpecifier) String() string {
-	return x.Namespace() + x.GitFlag.String()
+	s := x.base()
+	var parts []string
+	if x.Subpath != "" && x.Provider == "" {
+		parts = append(parts, "path:"+x.Subpath)
+	}
+	if flag := x.GitFlag.String(); flag != "" {
+		parts = append(parts, strings.TrimPrefix(flag, "#"))
+	}
+	if len(parts) > 0 {
+		s += "#" + strings.Join(parts, "&")
+	}
+	return s
 }
 
 func (x *GitSpecifier) Alias() string {
@@ -218,6 +249,7 @@ func (x *GitSpecifier) WithAlias(alias string) *GitSpecifier {
 		Provider: x.Provider,
 		Repo:     x.Repo,
 		User:     x.User,
+		Subpath:  x.Subpath,
 		GitFlag:  x.GitFlag,
 	}
 }
@@ -230,6 +262,7 @@ func (x *GitSpecifier) WithCommit(commit string) *GitSpecifier {
 		Provider: x.Provider,
 		Repo:     x.Repo,
 		User:     x.User,
+		Subpath:  x.Subpath,
 		Commit:   commit,
 	}
 }
@@ -238,7 +271,7 @@ func (x *GitSpecifier) WithCommit(commit string) *GitSpecifier {
 func WithAlias(s Specifier, alias string) Specifier {
 	switch v := s.(type) {
 	case *RegistrySpecifier:
-		return &RegistrySpecifier{alias: alias, Name: v.Name, Version: v.Version, Scheme: v.Scheme}
+		return &RegistrySpecifier{alias: alias, Name: v.Name, Version: v.Version, Subpath: v.Subpath, Scheme: v.Scheme}
 	case *WorkspaceSpecifier:
 		return &WorkspaceSpecifier{alias: alias, Name: v.Name, Version: v.Version}
 	case *LinkSpecifier:
@@ -279,4 +312,18 @@ func ParseGitFlag(flag string) GitFlag {
 		}
 	}
 	return gf
+}
+
+func ParseGitFragment(fragment string) (GitFlag, string) {
+	var flag, subpath string
+	for part := range strings.SplitSeq(fragment, "&") {
+		if after, ok := strings.CutPrefix(part, "path:"); ok {
+			subpath = strings.Trim(after, "/")
+			continue
+		}
+		if part != "" {
+			flag = part
+		}
+	}
+	return ParseGitFlag(flag), subpath
 }
