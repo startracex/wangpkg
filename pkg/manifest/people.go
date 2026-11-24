@@ -112,8 +112,6 @@ func (p *People) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		*p = People(raw)
 		return nil
 	default:
-		// npm accepts null ("author": null); the value is read past and left
-		// untouched, so only a read failure is reported.
 		_, err := dec.ReadValue()
 		if err != nil {
 			return fmt.Errorf("%w: read people value: %w", ErrPeopleNotValid, err)
