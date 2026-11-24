@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/editorconfig/editorconfig-core-go/v2"
@@ -37,6 +38,35 @@ func TestDefinitionIndent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetDefinitionConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	settings := "root = true\n\n[*]\nindent_style = space\nindent_size = 2\n"
+	if err := os.WriteFile(filepath.Join(dir, ".editorconfig"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(dir, "package.json")
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				def := GetDefinition(name)
+				if def == nil {
+					t.Error("GetDefinition returned nil")
+					return
+				}
+				if def.IndentSize != "2" {
+					t.Errorf("IndentSize = %q, want 2", def.IndentSize)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestDefinitionIndentTabSizeShortcut(t *testing.T) {

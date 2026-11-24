@@ -3,6 +3,7 @@ package fmtutil
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"sync"
 
 	"github.com/editorconfig/editorconfig-core-go/v2"
 )
@@ -16,6 +17,7 @@ var (
 	}
 
 	cachedParser = editorconfig.NewCachedParser()
+	parserMu     sync.Mutex
 )
 
 type Definition editorconfig.Definition
@@ -91,7 +93,9 @@ func GetDefinition(name string) *Definition {
 	}
 	c := new(editorconfig.Config)
 	c.Parser = cachedParser
+	parserMu.Lock()
 	def, err := c.Load(name)
+	parserMu.Unlock()
 	if err != nil {
 		return nil
 	}
