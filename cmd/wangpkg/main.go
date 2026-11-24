@@ -30,6 +30,7 @@ func main() {
 			cli.UpdateCommand,
 			cli.SearchCommand,
 			cli.InfoCommand,
+			cli.VersionCommand,
 		},
 	}
 	if err := app.Run(os.Args); err != nil {

@@ -101,6 +101,15 @@ var (
 		Name:  "tag",
 		Value: "latest",
 	}
+	versionFlagPreid = &cli.StringFlag{
+		Name:  "preid",
+		Usage: "prerelease identifier.",
+	}
+	versionFlagCascade = &cli.StringFlag{
+		Name:  "cascade",
+		Usage: "bump applied to packages that depend on a bumped package.",
+		Value: "patch",
+	}
 	publishFlagAccess = &cli.StringFlag{
 		Name: "access",
 	}
