@@ -10,20 +10,24 @@ import (
 
 var (
 	flagRecursive = &cli.BoolFlag{
-		Name:  "recursive",
-		Usage: "recursive filter workspace packages.",
+		Name:    "recursive",
+		Aliases: []string{"r"},
+		Usage:   "recursive filter workspace packages.",
 	}
 	flagWorkspaceRoot = &cli.BoolFlag{
-		Name:  "workspace-root",
-		Usage: "workspace root directory.",
+		Name:    "workspace-root",
+		Aliases: []string{"w"},
+		Usage:   "workspace root directory.",
 	}
 	flagFilter = &cli.StringSliceFlag{
-		Name:  "filter",
-		Usage: "filter the packages in the workspace.",
+		Name:    "filter",
+		Aliases: []string{"f"},
+		Usage:   "filter the packages in the workspace.",
 	}
 	flagOutput = &cli.StringFlag{
-		Name:  "output",
-		Usage: "output directory",
+		Name:    "output",
+		Aliases: []string{"o"},
+		Usage:   "output directory",
 	}
 	flagDev = &cli.BoolFlag{
 		Name:    "dev",
@@ -36,8 +40,9 @@ var (
 		Usage:   "save package as optionalDependencies.",
 	}
 	flagPeer = &cli.BoolFlag{
-		Name:  "peer",
-		Usage: "save package as peerDependencies.",
+		Name:    "peer",
+		Aliases: []string{"E"},
+		Usage:   "save package as peerDependencies.",
 	}
 	flagProd = &cli.BoolFlag{
 		Name:    "prod",
@@ -75,8 +80,9 @@ var (
 		Usage: "ensure lockfile is locked",
 	}
 	flagUpdate = &cli.BoolFlag{
-		Name:  "update",
-		Usage: "upgrade dependencies to the latest versions that satisfy their ranges.",
+		Name:    "update",
+		Aliases: []string{"u"},
+		Usage:   "upgrade dependencies to the latest versions that satisfy their ranges.",
 	}
 	flagLatest = &cli.BoolFlag{
 		Name:  "latest",
