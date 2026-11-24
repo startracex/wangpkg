@@ -43,7 +43,7 @@ type RunOptions struct {
 
 func RunRun(cwd string, opts RunOptions) error {
 	if len(opts.Args) == 0 {
-		return fmt.Errorf(`no script name provided, usage: "run <script> [args...]"`)
+		return fmt.Errorf("missing script name")
 	}
 	runName := opts.Args[0]
 	runArgs := opts.Args[1:]

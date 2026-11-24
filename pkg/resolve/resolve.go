@@ -197,7 +197,7 @@ func (r *Resolver) resolveManifest(opts ResolveOptions) (*ResolveResult, error) 
 		}
 
 		if r.Locked {
-			return nil, fmt.Errorf("locked install failed: %s not found in lockfile", opts.Specifier)
+			return nil, fmt.Errorf("%s not found in lockfile", opts.Specifier)
 		}
 
 		resolvedManifest, _, err = r.ResolveRegistrySpecifier(requestSpecifier)

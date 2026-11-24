@@ -44,7 +44,7 @@ var ConfigCommand = &cli.Command{
 					return err
 				}
 				if args.Len() != 1 {
-					return fmt.Errorf("usage: config get <key>")
+					return fmt.Errorf("missing key")
 				}
 				return RunConfigGet(cwd, ConfigOption{
 					Location: ctx.String(flagLocationFlag_Project.Name),
@@ -66,7 +66,7 @@ var ConfigCommand = &cli.Command{
 					return err
 				}
 				if args.Len() != 2 {
-					return fmt.Errorf("usage: config set <key> <value>")
+					return fmt.Errorf("missing key and value")
 				}
 				return RunConfigSet(cwd, ConfigOption{
 					Key:      args.Get(0),
@@ -89,7 +89,7 @@ var ConfigCommand = &cli.Command{
 					return err
 				}
 				if args.Len() != 1 {
-					return fmt.Errorf("usage: config delete <key>")
+					return fmt.Errorf("missing key")
 				}
 				return RunConfigDelete(cwd, ConfigOption{
 					Key:      args.Get(0),

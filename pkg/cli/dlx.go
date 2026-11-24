@@ -35,7 +35,7 @@ var DlxCommand = &cli.Command{
 		}
 		args := ctx.Args()
 		if args.Len() == 0 {
-			return fmt.Errorf("no package provided")
+			return fmt.Errorf("missing package specifier")
 		}
 		return RunDlx(cwd, args.First(), args.Slice()[1:])
 	},

@@ -8,9 +8,9 @@ import (
 )
 
 var (
-	ErrRecursiveCallGroupCall     = errors.New("concurrent: recursive CallGroup call")
-	ErrContextHasNoCallGroupToken = errors.New("concurrent: context has no CallGroup token")
-	ErrCallGroupCallbackPanic     = errors.New("concurrent: CallGroup callback panic")
+	ErrRecursiveCallGroupCall     = errors.New("recursive CallGroup call")
+	ErrContextHasNoCallGroupToken = errors.New("context has no CallGroup token")
+	ErrCallGroupCallbackPanic     = errors.New("CallGroup callback panic")
 )
 
 // CallToken identifies one logical CallGroup call chain.

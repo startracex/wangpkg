@@ -124,7 +124,7 @@ func TestCallGroupPanicReleasesWaiters(t *testing.T) {
 	close(release)
 	<-ownerDone
 
-	if err := <-waiterDone; !errors.Is(err, ErrCallGroupCallbackPanic) || err.Error() != "concurrent: CallGroup callback panic: boom" {
+	if err := <-waiterDone; !errors.Is(err, ErrCallGroupCallbackPanic) || err.Error() != "CallGroup callback panic: boom" {
 		t.Fatalf("waiter panic result error = %v", err)
 	}
 }

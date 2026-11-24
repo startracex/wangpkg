@@ -154,7 +154,7 @@ func (s *Storage) extractAndIndex(d manifest.Dist, body io.Reader) (*FileMap, er
 
 		fh := sha512.New()
 		if _, err := io.Copy(io.MultiWriter(tmpFile, fh), tarReader); err != nil {
-			return fmt.Errorf("extract %s: %w", name, err)
+			return fmt.Errorf("extract file %s: %w", name, err)
 		}
 		hashsum := fh.Sum(nil)
 		hashsumhex := hex.EncodeToString(hashsum)

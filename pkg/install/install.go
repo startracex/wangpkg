@@ -178,7 +178,7 @@ func (i *Installer) createLinks(results map[*workspace.Package]map[string]*Insta
 	for _, request := range links {
 		eg.Delay(func() error {
 			if err := os.MkdirAll(filepath.Dir(request.Target), 0777); err != nil {
-				return fmt.Errorf("link %s to %s: %w", request.Source, request.Target, err)
+				return fmt.Errorf("create link dir %s: %w", filepath.Dir(request.Target), err)
 			}
 			if err := osutil.Symlink(request.Source, request.Target); err != nil {
 				return fmt.Errorf("link %s to %s: %w", request.Source, request.Target, err)

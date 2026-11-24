@@ -22,7 +22,7 @@ var ExecuteCommand = &cli.Command{
 		}
 		args := ctx.Args()
 		if args.Len() == 0 {
-			return fmt.Errorf("no bin name provided")
+			return fmt.Errorf("missing bin name")
 		}
 
 		return RunExecute(cwd, ExecuteOptions{

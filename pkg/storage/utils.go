@@ -101,7 +101,7 @@ func readTar(r io.Reader, fn func(*tar.Header, *tar.Reader) error) error {
 				}
 				continue
 			}
-			return fmt.Errorf("process tar entry: %w", err)
+			return fmt.Errorf("handle tar entry %s: %w", header.Name, err)
 		}
 	}
 	return nil

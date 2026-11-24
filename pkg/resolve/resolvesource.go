@@ -201,10 +201,10 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 		}
 		if err := os.Rename(tmpDir, dest); err != nil {
 			if out, err2 := exec.Command("git", "clone", repoURL, dest).CombinedOutput(); err2 != nil {
-				return nil, nil, fmt.Errorf("git clone into store: %w\n%s", err2, bytes.TrimSpace(out))
+				return nil, nil, fmt.Errorf("git clone into store: %w: %s", err2, bytes.TrimSpace(out))
 			}
 			if out, err2 := exec.Command("git", "-C", dest, "checkout", commit).CombinedOutput(); err2 != nil {
-				return nil, nil, fmt.Errorf("git checkout %s in store: %w\n%s", commit, err2, bytes.TrimSpace(out))
+				return nil, nil, fmt.Errorf("git checkout %s in store: %w: %s", commit, err2, bytes.TrimSpace(out))
 			}
 		} else {
 			cleanupTmp = false

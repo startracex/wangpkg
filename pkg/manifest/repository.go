@@ -17,7 +17,7 @@ type repository struct {
 	Directory string `json:"directory,omitempty"`
 }
 
-var ErrRepositoryNotValid = errors.New("Repository must be string or object")
+var ErrRepositoryNotValid = errors.New("repository must be string or object")
 
 // UnmarshalJSONFrom accepts both shapes, inferring the type from the URL.
 func (p *Repository) UnmarshalJSONFrom(dec *jsontext.Decoder) error {

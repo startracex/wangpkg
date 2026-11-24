@@ -9,7 +9,7 @@ import (
 	"unicode"
 )
 
-var ErrPeopleNotValid = errors.New("People must be string, object, or null")
+var ErrPeopleNotValid = errors.New("people must be string, object, or null")
 
 type People people
 

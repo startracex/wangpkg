@@ -67,7 +67,7 @@ func RunPublish(cwd string, opts PublishOptions) error {
 	switch opts.Access {
 	case "", "public", "restricted":
 	default:
-		return fmt.Errorf("access is not public or restricted")
+		return fmt.Errorf("access must be public or restricted")
 	}
 	ws := workspace.New()
 	if err := ws.FindPackages(cwd); err != nil {

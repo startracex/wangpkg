@@ -29,7 +29,7 @@ type CollectOptions struct {
 // CollectFiles walks rootDir, honouring the ignore files it finds on the way, and returns the entries that survive them.
 func CollectFiles(rootDir string, opts CollectOptions) ([]string, error) {
 	if opts.FileOnly && opts.DirOnly {
-		return nil, fmt.Errorf("FileOnly and DirOnly cannot be both true")
+		return nil, fmt.Errorf("cannot set both FileOnly and DirOnly")
 	}
 
 	rootDir, err := filepath.Abs(rootDir)

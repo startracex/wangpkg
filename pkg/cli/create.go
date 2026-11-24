@@ -19,7 +19,7 @@ var CreateCommand = &cli.Command{
 		}
 		args := ctx.Args()
 		if args.Len() == 0 {
-			return fmt.Errorf("no package provided")
+			return fmt.Errorf("missing package specifier")
 		}
 		return RunDlxCreate(cwd, args.Get(0), args.Slice()[1:])
 	},

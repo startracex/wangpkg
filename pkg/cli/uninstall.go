@@ -30,7 +30,7 @@ var RemoveCommand = &cli.Command{
 		}
 		names := ctx.Args().Slice()
 		if len(names) == 0 {
-			return fmt.Errorf("no alias name provided")
+			return fmt.Errorf("missing package name")
 		}
 		return RunUninstall(cwd, UninstallOptions{
 			Names:         names,
