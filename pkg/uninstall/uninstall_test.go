@@ -82,10 +82,9 @@ func TestReconcileBinsKeepsWorkspaceBins(t *testing.T) {
 	}
 
 	wsPkg := &workspace.Package{
-		Manifest: &manifest.Manifest{PackageJSON: manifest.PackageJSON{
+		Manifest: &manifest.Manifest{
 			Name:   "local-tool",
-			BinRaw: map[string]any{"local-tool": "bin.js"},
-		}},
+			BinRaw: map[string]any{"local-tool": "bin.js"}},
 		Dir: wsPkgDir,
 		Rel: "./packages/local-tool",
 	}

@@ -50,9 +50,7 @@ func TestGetDefinitionConcurrent(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 50 {
 				def := GetDefinition(name)
 				if def == nil {
@@ -64,7 +62,7 @@ func TestGetDefinitionConcurrent(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
