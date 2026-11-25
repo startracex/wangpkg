@@ -239,8 +239,21 @@ func (w *Workspace) SyncedPackage(pkg *Package) (*Package, error) {
 	return result, nil
 }
 
-// Graph builds the dependency graph between the given workspace packages.
+// Graph builds the dependency graph between the given workspace packages, including references outside them.
 func (w *Workspace) Graph(pkgs []*Package) *deps.Graph[*Package] {
+	return w.graph(pkgs, nil)
+}
+
+// GraphWithin builds the graph of the given packages, dropping edges to packages outside them.
+func (w *Workspace) GraphWithin(pkgs []*Package) *deps.Graph[*Package] {
+	inside := make(map[*Package]struct{}, len(pkgs))
+	for _, pkg := range pkgs {
+		inside[pkg] = struct{}{}
+	}
+	return w.graph(pkgs, inside)
+}
+
+func (w *Workspace) graph(pkgs []*Package, inside map[*Package]struct{}) *deps.Graph[*Package] {
 	graph := deps.NewGraph[*Package]()
 	for _, pkg := range pkgs {
 		graph.Add(pkg)
@@ -249,16 +262,22 @@ func (w *Workspace) Graph(pkgs []*Package) *deps.Graph[*Package] {
 			if err != nil {
 				continue
 			}
+			var targPkg *Package
 			switch v := spec.(type) {
 			case *specifier.LinkSpecifier:
-				if targPkg, ok := w.PathOf(v.Path); ok {
-					graph.AddEdge(targPkg, pkg)
-				}
+				targPkg, _ = w.PathOf(v.Path)
 			case *specifier.WorkspaceSpecifier:
-				if targPkg, ok := w.NameOf(depAlias); ok {
-					graph.AddEdge(targPkg, pkg)
+				targPkg, _ = w.NameOf(depAlias)
+			}
+			if targPkg == nil {
+				continue
+			}
+			if inside != nil {
+				if _, ok := inside[targPkg]; !ok {
+					continue
 				}
 			}
+			graph.AddEdge(targPkg, pkg)
 		}
 	}
 	return graph

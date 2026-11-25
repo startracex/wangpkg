@@ -93,3 +93,33 @@ func TestFindRootMissing(t *testing.T) {
 		t.Fatal("expected ErrNoWorkspaceRoot")
 	}
 }
+
+func TestGraphWithinDropsOutsidePackages(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "package.json"), `{
+		"name":"root",
+		"version":"1.0.0",
+		"workspaces":["packages/*"]
+	}`)
+	writeFile(t, filepath.Join(root, "packages", "a", "package.json"), `{"name":"a","version":"1.0.0"}`)
+	writeFile(t, filepath.Join(root, "packages", "b", "package.json"), `{"name":"b","version":"1.0.0","dependencies":{"a":"workspace:*"}}`)
+
+	ws := New()
+	if err := ws.FindPackages(root); err != nil {
+		t.Fatalf("FindPackages: %v", err)
+	}
+	b, ok := ws.NameOf("b")
+	if !ok {
+		t.Fatal("NameOf(b) missing")
+	}
+
+	if graph := ws.Graph([]*Package{b}); graph.Len() != 2 {
+		t.Errorf("Graph len = %d, want 2 with outside dependency", graph.Len())
+	}
+	if graph := ws.GraphWithin([]*Package{b}); graph.Len() != 1 {
+		t.Errorf("GraphWithin len = %d, want 1", graph.Len())
+	}
+	if groups := ws.GraphWithin([]*Package{b}).Groups(); len(groups) != 1 || len(groups[0]) != 1 || groups[0][0] != b {
+		t.Errorf("GraphWithin groups = %v, want only b", groups)
+	}
+}
