@@ -124,6 +124,37 @@ func (g *Graph[T]) Groups() [][]T {
 	return layers
 }
 
+// CycleNodes returns the nodes left unordered because they take part in a cycle.
+func (g *Graph[T]) CycleNodes() []T {
+	inDegree := make(map[T]int, len(g.dependsOn))
+	for k := range g.dependsOn {
+		inDegree[k] = g.indegree[k]
+	}
+	var current []T
+	for n, degree := range inDegree {
+		if degree == 0 {
+			current = append(current, n)
+		}
+	}
+	for len(current) > 0 {
+		n := current[len(current)-1]
+		current = current[:len(current)-1]
+		for _, dep := range g.dependsOn[n] {
+			inDegree[dep]--
+			if inDegree[dep] == 0 {
+				current = append(current, dep)
+			}
+		}
+	}
+	var nodes []T
+	for n, degree := range inDegree {
+		if degree > 0 {
+			nodes = append(nodes, n)
+		}
+	}
+	return nodes
+}
+
 func (g *Graph[T]) Prune(start []T, preserve map[T]struct{}) map[T]struct{} {
 	deleteSet := map[T]struct{}{}
 	queue := make([]T, 0, len(start))

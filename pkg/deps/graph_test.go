@@ -339,6 +339,39 @@ func TestGroupsCycleDetection(t *testing.T) {
 	}
 }
 
+func TestCycleNodes(t *testing.T) {
+	g := NewGraph[string]()
+	g.AddEdge("a", "b")
+	g.AddEdge("b", "a")
+	g.Add("c")
+
+	nodes := g.CycleNodes()
+	sort.Strings(nodes)
+	if len(nodes) != 2 || nodes[0] != "a" || nodes[1] != "b" {
+		t.Errorf("expected cycle nodes [a b], got %v", nodes)
+	}
+}
+
+func TestCycleNodesAcyclic(t *testing.T) {
+	g := NewGraph[string]()
+	g.AddEdge("a", "b")
+	g.AddEdge("b", "c")
+
+	if nodes := g.CycleNodes(); len(nodes) != 0 {
+		t.Errorf("expected no cycle nodes, got %v", nodes)
+	}
+}
+
+func TestCycleNodesSelfLoop(t *testing.T) {
+	g := NewGraph[string]()
+	g.AddEdge("a", "a")
+
+	nodes := g.CycleNodes()
+	if len(nodes) != 1 || nodes[0] != "a" {
+		t.Errorf("expected [a], got %v", nodes)
+	}
+}
+
 func TestGroupsSelfLoop(t *testing.T) {
 	g := NewGraph[string]()
 	g.AddEdge("a", "a")

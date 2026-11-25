@@ -24,6 +24,10 @@ var (
 		Aliases: []string{"f"},
 		Usage:   "filter the packages in the workspace.",
 	}
+	flagParallel = &cli.BoolFlag{
+		Name:  "parallel",
+		Usage: "run in all packages concurrently, ignoring dependency order.",
+	}
 	flagOutput = &cli.StringFlag{
 		Name:    "output",
 		Aliases: []string{"o"},
@@ -68,7 +72,7 @@ var (
 	}
 	flagConcurrency = &cli.IntFlag{
 		Name:  "concurrency",
-		Usage: "max concurrency to install package.",
+		Usage: "max concurrency.",
 		Value: runtime.NumCPU() * 2,
 	}
 	flagNoPeer = &cli.BoolFlag{

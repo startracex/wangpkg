@@ -1,6 +1,7 @@
 package execute
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -22,12 +23,15 @@ type Executor struct {
 	NpmINI    *npmini.NpmINI
 }
 
-// RunCommand runs a command in dir with the given args.
-func (r *Executor) RunCommand(pkg *workspace.Package, dir string, args ...string) error {
+// RunCommand runs a command in dir, stopping it when ctx is done.
+func (r *Executor) RunCommand(ctx context.Context, pkg *workspace.Package, dir string, args ...string) error {
 	if dir == "" {
 		dir = pkg.Dir
 	}
-	cmd := r.shellCommand(args...)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := r.shellCommand(ctx, args...)
 	if cmd == nil {
 		return fmt.Errorf("no shell available to run %q", strings.Join(args, " "))
 	}
@@ -39,12 +43,12 @@ func (r *Executor) RunCommand(pkg *workspace.Package, dir string, args ...string
 	return cmd.Run()
 }
 
-// RunScript runs the named script of pkg with the given args.
-func (r *Executor) RunScript(pkg *workspace.Package, name string, args ...string) error {
+// RunScript runs the named script of pkg, stopping it when ctx is done.
+func (r *Executor) RunScript(ctx context.Context, pkg *workspace.Package, name string, args ...string) error {
 	scriptNames := pkg.Scripts.Lifecycle(name).Slice()
 	for _, scriptName := range scriptNames {
 		script := append([]string{pkg.Scripts[scriptName]}, args...)
-		if err := r.RunCommand(pkg, pkg.Dir, script...); err != nil {
+		if err := r.RunCommand(ctx, pkg, pkg.Dir, script...); err != nil {
 			return err
 		}
 	}
@@ -65,7 +69,7 @@ func (r *Executor) runPhase(main string, pkgs []*workspace.Package, phase func(m
 	for _, pkg := range pkgs {
 		lc := pkg.Scripts.Lifecycle(main)
 		for _, name := range phase(lc) {
-			if err := r.RunCommand(pkg, "", pkg.Scripts[name]); err != nil {
+			if err := r.RunCommand(context.Background(), pkg, "", pkg.Scripts[name]); err != nil {
 				return err
 			}
 		}
@@ -73,22 +77,22 @@ func (r *Executor) runPhase(main string, pkgs []*workspace.Package, phase func(m
 	return nil
 }
 
-func (r *Executor) shellCommand(args ...string) *exec.Cmd {
+func (r *Executor) shellCommand(ctx context.Context, args ...string) *exec.Cmd {
 	script := strings.Join(args, " ")
 	if r.NpmINI != nil {
 		shell, _ := r.NpmINI.Get("script-shell")
 		if shell != "" {
-			return exec.Command(shell, "-c", script)
+			return exec.CommandContext(ctx, shell, "-c", script)
 		}
 	}
 	if runtime.GOOS == "windows" {
 		if path, err := exec.LookPath("pwsh"); err == nil {
-			return exec.Command(path, "-NoProfile", "-NonInteractive", "-c", script)
+			return exec.CommandContext(ctx, path, "-NoProfile", "-NonInteractive", "-c", script)
 		}
-		return exec.Command("cmd", "/c", script)
+		return exec.CommandContext(ctx, "cmd", "/c", script)
 	}
 	if path, err := exec.LookPath("bash"); err == nil {
-		return exec.Command(path, "-c", script)
+		return exec.CommandContext(ctx, path, "-c", script)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -53,5 +54,5 @@ func RunExecute(cwd string, opts ExecuteOptions) error {
 		NpmINI:    ni,
 	}
 
-	return r.RunCommand(ws.RecentPathOf(cwd), cwd, opts.Args...)
+	return r.RunCommand(context.Background(), ws.RecentPathOf(cwd), cwd, opts.Args...)
 }

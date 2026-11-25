@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"github.com/startracex/wangpkg/pkg/execute"
@@ -10,6 +13,7 @@ import (
 	"github.com/startracex/wangpkg/pkg/npmconfig"
 	"github.com/startracex/wangpkg/pkg/workspace"
 	"github.com/urfave/cli/v2"
+	"golang.org/x/sync/semaphore"
 )
 
 var RunCommand = &cli.Command{
@@ -20,6 +24,8 @@ var RunCommand = &cli.Command{
 		flagFilter,
 		flagRecursive,
 		flagWorkspaceRoot,
+		flagParallel,
+		flagConcurrency,
 	},
 	Action: func(ctx *cli.Context) error {
 		cwd, err := os.Getwd()
@@ -31,14 +37,17 @@ var RunCommand = &cli.Command{
 			WorkspaceRoot: ctx.Bool(flagWorkspaceRoot.Name),
 			Filters:       ctx.StringSlice(flagFilter.Name),
 			Args:          ctx.Args().Slice(),
+			Parallel:      ctx.Bool(flagParallel.Name),
+			Concurrency:   ctx.Int(flagConcurrency.Name),
 		})
 	},
 }
 
 type RunOptions struct {
 	filters.Options
-	Args     []string
-	Parallel bool
+	Args        []string
+	Concurrency int
+	Parallel    bool
 }
 
 func RunRun(cwd string, opts RunOptions) error {
@@ -74,31 +83,56 @@ func RunRun(cwd string, opts RunOptions) error {
 	if opts.Parallel {
 		layers = [][]*workspace.Package{filteredPackages}
 	} else {
-		layers = ws.Graph(filteredPackages).Groups()
+		graph := ws.GraphWithin(filteredPackages)
+		if cycle := graph.CycleNodes(); len(cycle) > 0 {
+			fmt.Fprintln(os.Stderr, "warning:", cycleMessage(cycle))
+		}
+		layers = graph.Groups()
 	}
 
 	r := &execute.Executor{
 		Workspace: ws,
 		NpmINI:    ni,
 	}
-	return runLayers(layers, func(pkg *workspace.Package) func() error {
-		return func() error {
-			return r.RunScript(pkg, runName, runArgs...)
-		}
+	return runLayers(layers, opts.Concurrency, func(ctx context.Context, pkg *workspace.Package) error {
+		return r.RunScript(ctx, pkg, runName, runArgs...)
 	})
 }
 
-func runLayers[T any](layers [][]T, callback func(T) func() error) error {
+// runLayers runs each layer concurrently, cancelling the rest of a layer on the first failure.
+func runLayers[T any](layers [][]T, concurrency int, callback func(context.Context, T) error) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var weighted concurrent.Weighted
+	if concurrency > 0 {
+		weighted = semaphore.NewWeighted(int64(concurrency))
+	}
 	for _, layer := range layers {
-		eg := concurrent.NewErrGroup()
-		for _, l := range layer {
-			if f := callback(l); f != nil {
-				eg.Delay(f)
-			}
+		eg := &concurrent.ErrGroup{Context: ctx, Weighted: weighted}
+		for _, item := range layer {
+			eg.Delay(func() error {
+				err := callback(ctx, item)
+				if err != nil {
+					cancel()
+				}
+				return err
+			})
 		}
 		if err := eg.Wait(); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func cycleMessage(pkgs []*workspace.Package) string {
+	names := make([]string, 0, len(pkgs))
+	for _, pkg := range pkgs {
+		names = append(names, pkg.Name)
+	}
+	sort.Strings(names)
+	if len(names) > 5 {
+		names = append(names[:5], "...")
+	}
+	return fmt.Sprintf("dependency cycle detected among %s, their order is undetermined", strings.Join(names, ", "))
 }

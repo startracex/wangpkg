@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func runDlx(cwd string, regSpec *specifier.RegistrySpecifier, args []string) err
 		NpmINI:    ni,
 	}
 
-	return r.RunCommand(ws.Root(), cwd, append([]string{baseName}, args...)...)
+	return r.RunCommand(context.Background(), ws.Root(), cwd, append([]string{baseName}, args...)...)
 }
 
 func RunDlx(cwd string, pkg string, args []string) error {
