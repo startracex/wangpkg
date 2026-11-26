@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/netbsd-arm64",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "The netbsd-arm64 binary for wangpkg.",
     "exports": {
         ".": "./wangpkg",

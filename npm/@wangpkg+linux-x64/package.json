@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/linux-x64",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "The linux-x64 (linux-amd64) binary for wangpkg.",
     "exports": {
         ".": "./wangpkg",

@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/win32-ia32",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "The win32-ia32 (windows-386) binary for wangpkg.",
     "exports": {
         ".": "./wangpkg.exe",

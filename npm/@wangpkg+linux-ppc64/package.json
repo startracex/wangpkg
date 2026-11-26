@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/linux-ppc64",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "The linux-ppc64 (linux-ppc64le) binary for wangpkg.",
     "exports": {
         ".": "./wangpkg",
