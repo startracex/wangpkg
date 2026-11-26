@@ -1,23 +1,21 @@
-package chainerr_test
+package chainerr
 
 import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/startracex/wangpkg/pkg/chainerr"
 )
 
 func TestAnnotateStaircase(t *testing.T) {
 	t.Parallel()
 	cause := errors.New("parse document of leaf-pkg: bad scripts")
-	err := chainerr.Annotate("resolve", "leaf-pkg@^1.0.0", cause)
-	err = chainerr.Annotate("resolve", "@scope/mid-b@^2.0.0", err)
-	err = chainerr.Annotate("resolve", "@scope/mid-a@^2.0.0", err)
-	err = chainerr.Annotate("resolve", "docs-site@^1.0.0", err)
-	err = chainerr.Annotate("resolve", "app-root", err)
+	err := Annotate("resolve", "leaf-pkg@^1.0.0", cause)
+	err = Annotate("resolve", "@scope/mid-b@^2.0.0", err)
+	err = Annotate("resolve", "@scope/mid-a@^2.0.0", err)
+	err = Annotate("resolve", "docs-site@^1.0.0", err)
+	err = Annotate("resolve", "app-root", err)
 
-	var re *chainerr.Error
+	var re *Error
 	if !errors.As(err, &re) {
 		t.Fatalf("want *Error, got %T", err)
 	}
@@ -48,9 +46,9 @@ func TestAnnotateStaircase(t *testing.T) {
 
 func TestAnnotateDedupesConsecutive(t *testing.T) {
 	t.Parallel()
-	err := chainerr.Annotate("install", "pkg@1", errors.New("boom"))
-	err = chainerr.Annotate("install", "pkg@1", err)
-	var re *chainerr.Error
+	err := Annotate("install", "pkg@1", errors.New("boom"))
+	err = Annotate("install", "pkg@1", err)
+	var re *Error
 	if !errors.As(err, &re) {
 		t.Fatal(err)
 	}

@@ -1,19 +1,17 @@
-package softtype_test
+package softtype
 
 import (
 	"encoding/json/v2"
 	"testing"
-
-	"github.com/startracex/wangpkg/pkg/softtype"
 )
 
 type sample struct {
-	Name    string                  `json:"name"`
-	Config  softtype.Soft[cfg]      `json:"config,omitzero"`
-	Desc    softtype.String         `json:"desc,omitempty"`
-	Private softtype.Bool           `json:"private,omitempty,omitzero"`
-	Deps    softtype.Record[string] `json:"deps,omitempty"`
-	Files   softtype.Flex[string]   `json:"files,omitempty"`
+	Name    string         `json:"name"`
+	Config  Soft[cfg]      `json:"config,omitzero"`
+	Desc    String         `json:"desc,omitempty"`
+	Private Bool           `json:"private,omitempty,omitzero"`
+	Deps    Record[string] `json:"deps,omitempty"`
+	Files   Flex[string]   `json:"files,omitempty"`
 }
 
 type cfg struct {
@@ -59,7 +57,7 @@ func TestSoftMarshalOmitZero(t *testing.T) {
 		t.Fatalf("Marshal = %s", out)
 	}
 
-	s.Config = softtype.Of(cfg{Access: "public"})
+	s.Config = Of(cfg{Access: "public"})
 	out, err = json.Marshal(&s)
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
@@ -91,7 +89,7 @@ func TestBool(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		in   string
-		want softtype.Bool
+		want Bool
 	}{
 		{`{"name":"x","private":true}`, true},
 		{`{"name":"x","private":false}`, false},
@@ -138,7 +136,7 @@ func TestRecord(t *testing.T) {
 		Optional bool `json:"optional"`
 	}
 	type withMeta struct {
-		Peer softtype.Record[meta] `json:"peer,omitempty"`
+		Peer Record[meta] `json:"peer,omitempty"`
 	}
 	var wm withMeta
 	in = `{"peer":{"a":{"optional":true},"b":"nope","c":{"optional":false}}}`
@@ -182,11 +180,11 @@ func TestFlex(t *testing.T) {
 
 func TestOf(t *testing.T) {
 	t.Parallel()
-	s := softtype.Of(cfg{Access: "public"})
+	s := Of(cfg{Access: "public"})
 	if !s.Ok() || s.Value().Access != "public" {
 		t.Fatalf("%#v", s)
 	}
-	f := softtype.Failed[cfg](assertErr{})
+	f := Failed[cfg](assertErr{})
 	if f.Ok() || f.Err() == nil || f.HasValue() != true {
 		t.Fatalf("Failed: ok=%v err=%v has=%v", f.Ok(), f.Err(), f.HasValue())
 	}

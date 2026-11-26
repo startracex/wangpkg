@@ -1,11 +1,10 @@
-package lockfile_test
+package lockfile
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/startracex/wangpkg/pkg/lockfile"
 	"github.com/startracex/wangpkg/pkg/workspace"
 )
 
@@ -46,7 +45,7 @@ func TestBindWorkspaceOnlyResolutions(t *testing.T) {
 	if err := ws.FindPackages(root); err != nil {
 		t.Fatal(err)
 	}
-	lf := lockfile.New(ws)
+	lf := New(ws)
 	for rel, pkg := range lf.Workspaces.Map() {
 		if pkg.Bin != nil || pkg.Engines != nil || len(pkg.OS) > 0 || len(pkg.CPU) > 0 || len(pkg.Libc) > 0 || pkg.Integrity != "" {
 			t.Fatalf("%s: workspace entry must only carry resolutions, got %#v", rel, pkg)
