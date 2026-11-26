@@ -13,7 +13,7 @@ import (
 )
 
 func pathPattern(p string) (string, bool) {
-	if p == "." || pathutil.IsPathLike(p) {
+	if pathutil.IsPathLike(p) {
 		return filepath.ToSlash(filepath.Clean(p)), true
 	}
 	return p, false
@@ -161,7 +161,7 @@ func Filter(opts Options) []*workspace.Package {
 		if len(opts.Filters) > 0 {
 			return patternFilter(patternOptions{
 				Dir:      opts.Dir,
-				Graph:    opts.Workspace.Graph(pkgs),
+				Graph:    opts.Workspace.GraphWithin(pkgs),
 				Patterns: opts.Filters,
 			})
 		}
@@ -171,7 +171,7 @@ func Filter(opts Options) []*workspace.Package {
 	if len(opts.Filters) > 0 {
 		return patternFilter(patternOptions{
 			Dir:      opts.Dir,
-			Graph:    opts.Workspace.Graph(pkgs),
+			Graph:    opts.Workspace.GraphWithin(pkgs),
 			Patterns: opts.Filters,
 		})
 	}
