@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+func TestCharClassAlwaysCompiles(t *testing.T) {
+	patterns := []string{
+		"a[a-z]b", "a[z-a]b", "a[-a]b", "a[a-]b", "a[--a]b", "a[a--]b",
+		"a[z-z]b", "a[a-z-a]b", "a[a-b-c]b", "a[!z-a]b", "a[!a-]b", "a[!-a]b",
+		"a[0-9A-Z_a-z]b", "a[]a]b", "a[!]a]b", "a[a]]b", "a[[a]b", "a[^^-]b",
+	}
+	for _, p := range patterns {
+		for _, insensitive := range []bool{false, true} {
+			expr := GlobToRegExpString(p, true, insensitive)
+			if _, err := regexp.Compile(expr); err != nil {
+				t.Errorf("GlobToRegExpString(%q, insensitive=%v) = %q: %v", p, insensitive, expr, err)
+			}
+		}
+	}
+}
+
 func TestGlobToRegExpString(t *testing.T) {
 	type testCase struct {
 		pattern         string
@@ -179,18 +195,52 @@ func TestGlobToRegExpString_ExactRegex(t *testing.T) {
 			nonMatches: []string{"abc"},
 		},
 		{
-			name:     "unterminated character class produces invalid regex",
-			pattern:  "a[bc",
-			globstar: true,
-			want:     `^a[bcbc$`,
-			invalid:  true,
+			name:       "descending range escapes the dash",
+			pattern:    "a[z-a]b",
+			globstar:   true,
+			want:       `^a[z\-a]b$`,
+			matches:    []string{"azb", "a-b", "aab"},
+			nonMatches: []string{"a[z-a]b", "amb"},
 		},
 		{
-			name:     "empty character class produces invalid regex",
-			pattern:  "a[",
-			globstar: true,
-			want:     `^a[$`,
-			invalid:  true,
+			name:       "leading and trailing dash are escaped",
+			pattern:    "a[-b]c",
+			globstar:   true,
+			want:       `^a[\-b]c$`,
+			matches:    []string{"a-c", "abc"},
+			nonMatches: []string{"adc"},
+		},
+		{
+			name:       "equal range bounds stay a range",
+			pattern:    "a[a-a]b",
+			globstar:   true,
+			want:       `^a[a-a]b$`,
+			matches:    []string{"aab"},
+			nonMatches: []string{"a-b"},
+		},
+		{
+			name:       "valid range stays a class",
+			pattern:    "a[a-c]b",
+			globstar:   true,
+			want:       `^a[a-c]b$`,
+			matches:    []string{"aab", "abb", "acb"},
+			nonMatches: []string{"adb"},
+		},
+		{
+			name:       "unterminated character class is treated literally",
+			pattern:    "a[bc",
+			globstar:   true,
+			want:       `^a\[bc$`,
+			matches:    []string{"a[bc"},
+			nonMatches: []string{"abc"},
+		},
+		{
+			name:       "empty character class is treated literally",
+			pattern:    "a[",
+			globstar:   true,
+			want:       `^a\[$`,
+			matches:    []string{"a["},
+			nonMatches: []string{"a"},
 		},
 		{
 			name:       "brace expansion",
@@ -217,18 +267,20 @@ func TestGlobToRegExpString_ExactRegex(t *testing.T) {
 			nonMatches: []string{"a", "b"},
 		},
 		{
-			name:     "unclosed brace produces invalid regex",
-			pattern:  "a{b",
-			globstar: true,
-			want:     `^a(b$`,
-			invalid:  true,
+			name:       "unclosed brace is treated literally",
+			pattern:    "a{b",
+			globstar:   true,
+			want:       `^a\{b$`,
+			matches:    []string{"a{b"},
+			nonMatches: []string{"ab"},
 		},
 		{
-			name:     "unopened brace produces invalid regex",
-			pattern:  "a}",
-			globstar: true,
-			want:     `^a)$`,
-			invalid:  true,
+			name:       "unopened brace is treated literally",
+			pattern:    "a}",
+			globstar:   true,
+			want:       `^a\}$`,
+			matches:    []string{"a}"},
+			nonMatches: []string{"a"},
 		},
 		{
 			name:     "bare globstar",
@@ -263,7 +315,7 @@ func TestGlobToRegExpString_ExactRegex(t *testing.T) {
 			name:     "globstar slash star",
 			pattern:  "**/*",
 			globstar: true,
-			want:     `^(?:.*)?$`,
+			want:     `^(?:.*/)?[^/]*$`,
 			matches:  []string{"", "a", "a/b"},
 		},
 		{
@@ -294,9 +346,9 @@ func TestGlobToRegExpString_ExactRegex(t *testing.T) {
 			name:       "trailing globstar with globstar support",
 			pattern:    "dir/**",
 			globstar:   true,
-			want:       `^dir(?:.*)?$`,
+			want:       `^dir(?:/.*)?$`,
 			matches:    []string{"dir", "dir/a", "dir/a/b"},
-			nonMatches: []string{"other", "other/a"},
+			nonMatches: []string{"dirX", "dir-backup", "other", "other/a"},
 		},
 		{
 			name:       "trailing globstar without globstar support",
@@ -310,14 +362,14 @@ func TestGlobToRegExpString_ExactRegex(t *testing.T) {
 			name:     "globstar slash trailing slash",
 			pattern:  "dir/**/",
 			globstar: true,
-			want:     `^dir(?:.*)?$`,
+			want:     `^dir(?:/.*)?$`,
 			matches:  []string{"dir", "dir/a"},
 		},
 		{
 			name:     "globstar slash star under a directory",
 			pattern:  "dir/**/*",
 			globstar: true,
-			want:     `^dir(?:.*)?$`,
+			want:     `^dir(?:.*/)?[^/]*$`,
 			matches:  []string{"dir", "dir/a", "dir/a/b"},
 		},
 		{

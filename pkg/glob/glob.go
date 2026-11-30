@@ -22,7 +22,9 @@ func GlobToRegExpString(pattern string, globstar, caseInsensitive bool) string {
 
 	inGroup := false
 	escaping := false
+	slashBeforeGlobstar := false
 	runes := []rune(pattern)
+	braces := balancedBraces(runes)
 
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
@@ -38,9 +40,9 @@ func GlobToRegExpString(pattern string, globstar, caseInsensitive bool) string {
 			escaping = true
 
 		case '/':
-			// Skip the / if it's part of /**/ (followed by **)
+			// The separator before ** is emitted by the globstar branch, which also covers the zero-segment case.
 			if globstar && i+2 < len(runes) && runes[i+1] == '*' && runes[i+2] == '*' {
-				// This / is part of /**/, skip it - the ** handling will output (?:.*)?
+				slashBeforeGlobstar = true
 				continue
 			}
 			sb.WriteByte('/')
@@ -58,14 +60,14 @@ func GlobToRegExpString(pattern string, globstar, caseInsensitive bool) string {
 					// ** detected
 					if i+2 < len(runes) && runes[i+2] == '/' {
 						// **/ pattern
-						switch {
-						case i+3 < len(runes) && runes[i+3] == '*':
-							sb.WriteString("(?:.*)?")
-							i += 3
-						case i+3 >= len(runes):
-							sb.WriteString("(?:.*)?")
+						if i+3 >= len(runes) {
+							if slashBeforeGlobstar {
+								sb.WriteString("(?:/.*)?")
+							} else {
+								sb.WriteString("(?:.*)?")
+							}
 							i += 2
-						default:
+						} else {
 							sb.WriteString("(?:.*/)?")
 							i += 2
 						}
@@ -73,6 +75,10 @@ func GlobToRegExpString(pattern string, globstar, caseInsensitive bool) string {
 						switch {
 						case i+2 < len(runes):
 							sb.WriteString("(?:.*/)?")
+							i++
+						case slashBeforeGlobstar:
+							// "/**" at the end keeps matching the directory itself but no longer its siblings.
+							sb.WriteString("(?:/.*)?")
 							i++
 						case i+1 < len(runes) && runes[i+1] == '*':
 							sb.WriteString("(?:.*)?")
@@ -94,28 +100,30 @@ func GlobToRegExpString(pattern string, globstar, caseInsensitive bool) string {
 					sb.WriteString(".*")
 				}
 			}
+			slashBeforeGlobstar = false
 
 		case '[':
-			j := i + 1
-			if j < len(runes) && runes[j] == '!' {
-				sb.WriteString(`[^`)
-				j++
-			} else {
-				sb.WriteByte('[')
+			end, expr, ok := parseCharClass(runes, i)
+			if !ok {
+				sb.WriteString(`\[`)
+				continue
 			}
-			for ; j < len(runes) && runes[j] != ']'; j++ {
-				sb.WriteString(regexp.QuoteMeta(string(runes[j])))
-			}
-			if j < len(runes) {
-				sb.WriteByte(']')
-				i = j
-			}
+			sb.WriteString(expr)
+			i = end
 
 		case '{':
+			if !braces {
+				sb.WriteString(`\{`)
+				continue
+			}
 			inGroup = true
 			sb.WriteByte('(')
 
 		case '}':
+			if !braces {
+				sb.WriteString(`\}`)
+				continue
+			}
 			inGroup = false
 			sb.WriteByte(')')
 
@@ -137,6 +145,64 @@ func GlobToRegExpString(pattern string, globstar, caseInsensitive bool) string {
 
 func GlobToRegExp(glob string, globstar, caseInsensitive bool) *regexp.Regexp {
 	return regexp.MustCompile(GlobToRegExpString(glob, globstar, caseInsensitive))
+}
+
+func parseCharClass(runes []rune, start int) (end int, class string, ok bool) {
+	j := start + 1
+	negate := false
+	if j < len(runes) && runes[j] == '!' {
+		negate = true
+		j++
+	}
+	for ; j < len(runes) && runes[j] != ']'; j++ {
+	}
+	if j >= len(runes) || j == start+1 || (negate && j == start+2) {
+		return 0, "", false
+	}
+
+	contentStart := start + 1
+	body := new(strings.Builder)
+	if negate {
+		body.WriteString("[^")
+		contentStart = start + 2
+	} else {
+		body.WriteByte('[')
+	}
+	writeClassBody(body, runes[contentStart:j])
+	body.WriteByte(']')
+
+	return j, body.String(), true
+}
+
+func writeClassBody(dst *strings.Builder, content []rune) {
+	for k, r := range content {
+		switch {
+		case r != '-':
+			dst.WriteString(regexp.QuoteMeta(string(r)))
+		case k == 0 || k == len(content)-1 || content[k-1] > content[k+1]:
+			dst.WriteString(`\-`)
+		default:
+			dst.WriteByte('-')
+		}
+	}
+}
+
+func balancedBraces(runes []rune) bool {
+	depth := 0
+	for i := 0; i < len(runes); i++ {
+		switch runes[i] {
+		case '\\':
+			i++
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }
 
 type Options struct {

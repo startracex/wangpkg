@@ -488,17 +488,16 @@ func TestMatchFiles_MissingDirectory(t *testing.T) {
 	}
 }
 
-func TestMatchFiles_PanicsOnInvalidPattern(t *testing.T) {
+func TestMatchFiles_InvalidPatternsAreLiteral(t *testing.T) {
 	root := newTree(t, "a.go")
 	for _, p := range []string{"a[", "a[bc", "a{b", "a}"} {
-		func() {
-			defer func() {
-				if r := recover(); r == nil {
-					t.Errorf("MatchFiles with pattern %q did not panic", p)
-				}
-			}()
-			_, _ = MatchFiles([]string{p}, Options{Dir: root, GlobStar: true})
-		}()
+		got, err := MatchFiles([]string{p}, Options{Dir: root, GlobStar: true})
+		if err != nil {
+			t.Errorf("MatchFiles with pattern %q returned error: %v", p, err)
+		}
+		if len(got) != 0 {
+			t.Errorf("MatchFiles with pattern %q = %v, want no matches", p, got)
+		}
 	}
 }
 
