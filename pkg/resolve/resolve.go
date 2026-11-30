@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"sync"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
@@ -24,12 +23,45 @@ type ResolveResult struct {
 	Manifest       *manifest.Manifest
 	PeerContext    PeerContext
 	Resolution     lockfile.Resolution
-	Dependencies   concurrent.Map[string, *ResolveResult]
-	PeerRequests   concurrent.Map[string, PeerRequests]
-	SatisfiedPeers concurrent.Map[string, lockfile.Resolution]
+	Dependencies   *concurrent.Map[string, *ResolveResult]
+	PeerRequests   *concurrent.Map[string, PeerRequests]
+	SatisfiedPeers *concurrent.Map[string, lockfile.Resolution]
 
 	expandOnce sync.Once
 	expandErr  error
+}
+
+// newResolveResult returns an expandable result whose maps are shared by every caller that resolves the same specifier, instead of cloning them per call.
+func newResolveResult(spec specifier.Specifier, m *manifest.Manifest, peerContext PeerContext) *ResolveResult {
+	return &ResolveResult{
+		Specifier:      spec,
+		Manifest:       m,
+		PeerContext:    peerContext,
+		Dependencies:   new(concurrent.Map[string, *ResolveResult]),
+		PeerRequests:   new(concurrent.Map[string, PeerRequests]),
+		SatisfiedPeers: new(concurrent.Map[string, lockfile.Resolution]),
+	}
+}
+
+// history is an immutable chain of specifiers from the workspace root; branches share the parent chain instead of cloning a slice per edge.
+type history struct {
+	spec   specifier.Specifier
+	parent *history
+}
+
+// contains reports whether an alias already appears in the chain.
+func (h *history) contains(alias string) bool {
+	for node := h; node != nil; node = node.parent {
+		if node.spec.Alias() == alias {
+			return true
+		}
+	}
+	return false
+}
+
+// push returns a new chain ending with spec.
+func (h *history) push(spec specifier.Specifier) *history {
+	return &history{spec: spec, parent: h}
 }
 
 type ResolveOptions struct {
@@ -37,7 +69,7 @@ type ResolveOptions struct {
 	DependencyMeta  manifest.DependencyMeta
 	PeerContext     PeerContext
 	Specifier       specifier.Specifier
-	History         []specifier.Specifier
+	History         *history
 	CallCtx         context.Context
 }
 
@@ -57,6 +89,7 @@ type Resolver struct {
 	Locked         bool
 	PreferLockfile bool
 	NoPeer         bool
+	Offline        bool
 	Update         bool
 	Latest         bool
 	UpdateAliases  map[string]struct{}
@@ -159,9 +192,9 @@ func (r *Resolver) Resolve(opts ResolveOptions) (*ResolveResult, error) {
 			Resolved: result.Specifier.String(),
 			Mode:     opts.DependencyMeta.Mode,
 		},
-		Dependencies:   *result.Dependencies.Clone(),
-		PeerRequests:   *result.PeerRequests.Clone(),
-		SatisfiedPeers: *result.SatisfiedPeers.Clone(),
+		Dependencies:   result.Dependencies,
+		PeerRequests:   result.PeerRequests,
+		SatisfiedPeers: result.SatisfiedPeers,
 	}, nil
 }
 
@@ -188,11 +221,7 @@ func (r *Resolver) resolveManifest(opts ResolveOptions) (*ResolveResult, error) 
 					version = requestSpecifier.Version
 				}
 				resolvedSpecifier = requestSpecifier.WithVersion(version)
-				return &ResolveResult{
-					Specifier:   resolvedSpecifier,
-					Manifest:    resolvedManifest,
-					PeerContext: peerContext,
-				}, nil
+				return newResolveResult(resolvedSpecifier, resolvedManifest, peerContext), nil
 			}
 		}
 
@@ -253,11 +282,7 @@ func (r *Resolver) resolveManifest(opts ResolveOptions) (*ResolveResult, error) 
 		return nil, fmt.Errorf("unsupported specifier type: %T", opts.Specifier)
 	}
 
-	return &ResolveResult{
-		Specifier:   resolvedSpecifier,
-		Manifest:    resolvedManifest,
-		PeerContext: peerContext,
-	}, nil
+	return newResolveResult(resolvedSpecifier, resolvedManifest, peerContext), nil
 }
 
 func (result *ResolveResult) ensureExpanded(r *Resolver, opts ResolveOptions) error {
@@ -279,7 +304,7 @@ func (result *ResolveResult) ensureExpanded(r *Resolver, opts ResolveOptions) er
 			Specifier:       result.Specifier,
 			DependencyMeta:  opts.DependencyMeta,
 			LockfilePackage: childLockfilePackage,
-			History:         slices.Clone(opts.History),
+			History:         opts.History,
 			PeerContext:     opts.PeerContext,
 		}, result)
 	})
@@ -290,15 +315,13 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 	peerContext := opts.PeerContext.Clone()
 	peerContext[opts.Specifier.Alias()] = result.Specifier
 
-	history := append(opts.History, opts.Specifier)
+	history := opts.History.push(opts.Specifier)
 
 	var depsOpts []ResolveOptions
 
 	if opts.LockfilePackage != nil && r.preferLockfileMeta() {
 		for alias, resolution := range opts.LockfilePackage.Resolutions.Iterator() {
-			if slices.ContainsFunc(history, func(h specifier.Specifier) bool {
-				return h.Alias() == alias
-			}) {
+			if history.contains(alias) {
 				continue
 			}
 
@@ -316,7 +339,7 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 			if err != nil {
 				return fmt.Errorf("parse specifier of %s: %w", alias, err)
 			}
-			depsOpts = append(depsOpts, r.newDepOptions(depSpec, meta, opts, peerContext))
+			depsOpts = append(depsOpts, r.newDepOptions(depSpec, meta, opts, history, peerContext))
 		}
 	} else {
 		depsMode := deps.ModeOptional | deps.ModeProd
@@ -327,9 +350,7 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 
 		depsMeta := result.Manifest.DependenciesMeta(depsMode)
 		for alias, meta := range depsMeta {
-			if slices.ContainsFunc(history, func(h specifier.Specifier) bool {
-				return h.Alias() == alias
-			}) {
+			if history.contains(alias) {
 				continue
 			}
 
@@ -337,16 +358,14 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 			if err != nil {
 				return fmt.Errorf("parse specifier of %s: %w", alias, err)
 			}
-			depsOpts = append(depsOpts, r.newDepOptions(depSpec, meta, opts, peerContext))
+			depsOpts = append(depsOpts, r.newDepOptions(depSpec, meta, opts, history, peerContext))
 		}
 
 		from := result.Specifier.String()
 		if !r.NoPeer {
 			peerDepsMeta := result.Manifest.DependenciesMeta(deps.ModePeer)
 			for peerName, meta := range peerDepsMeta {
-				if slices.ContainsFunc(history, func(h specifier.Specifier) bool {
-					return h.Alias() == peerName
-				}) {
+				if history.contains(peerName) {
 					continue
 				}
 
@@ -368,9 +387,7 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 
 	// Drop peer requests that would cycle back through history.
 	for peerName := range result.PeerRequests.Iterator() {
-		if slices.ContainsFunc(history, func(h specifier.Specifier) bool {
-			return h.Alias() == peerName
-		}) {
+		if history.contains(peerName) {
 			result.PeerRequests.Delete(peerName)
 		}
 	}
@@ -385,18 +402,19 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 	return nil
 }
 
-func (r *Resolver) newDepOptions(depSpec specifier.Specifier, meta manifest.DependencyMeta, opts ResolveOptions, peerContext PeerContext) ResolveOptions {
+func (r *Resolver) newDepOptions(depSpec specifier.Specifier, meta manifest.DependencyMeta, opts ResolveOptions, history *history, peerContext PeerContext) ResolveOptions {
 	var depLockfilePackage *lockfile.Package
 	if r.skipLockfile(depSpec.Alias()) {
 		depSpec = r.updateSpecifier(depSpec)
 	} else if r.Lockfile != nil {
 		depLockfilePackage, _ = r.Lockfile.LookupResolvedPackage(opts.LockfilePackage, depSpec.Alias())
 	}
+	// The peer context is only mutated through clones, so every branch can share it.
 	return ResolveOptions{
 		Specifier:       depSpec,
 		LockfilePackage: depLockfilePackage,
-		History:         append(slices.Clone(opts.History), opts.Specifier),
-		PeerContext:     peerContext.Clone(),
+		History:         history,
+		PeerContext:     peerContext,
 		DependencyMeta:  meta,
 	}
 }

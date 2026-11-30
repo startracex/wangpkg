@@ -3,7 +3,6 @@ package resolve
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"github.com/startracex/wangpkg/pkg/deps"
@@ -136,11 +135,7 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 	}
 
 	return r.resolveNodes.DoContext(ctx, opts.Specifier.String(), func() (*ResolvedNode, error) {
-		var history []string
-		for _, s := range opts.History {
-			history = append(history, s.Alias())
-		}
-		history = append(history, opts.Specifier.Alias())
+		current := opts.History.push(opts.Specifier)
 
 		prr, err := r.resolveWithPeers(opts)
 		if err != nil {
@@ -160,7 +155,7 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 
 		if !r.NoPeer {
 			for peerName, peerInstall := range prr.PeerInstallResults {
-				if slices.Contains(history, peerName) {
+				if current.contains(peerName) {
 					continue
 				}
 
@@ -176,7 +171,7 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 							Mode:    peerMode,
 						},
 						LockfilePackage: peerInstall.LockfilePackage,
-						History:         append(slices.Clone(opts.History), opts.Specifier),
+						History:         current,
 						PeerContext:     childPeerContext,
 						CallCtx:         concurrent.WithCallGroupToken(context.Background()),
 					},
@@ -194,7 +189,7 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 		}
 
 		for alias, depResult := range prr.Dependencies.Iterator() {
-			if slices.Contains(history, alias) {
+			if current.contains(alias) {
 				continue
 			}
 			depNode, err := r.resolveNode(
@@ -205,7 +200,7 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 					},
 					LockfilePackage: r.findLockfilePackage(depResult.Specifier),
 					PeerContext:     childPeerContext,
-					History:         append(slices.Clone(opts.History), opts.Specifier),
+					History:         current,
 				},
 			)
 			if err != nil {
