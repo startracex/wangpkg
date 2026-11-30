@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"github.com/startracex/wangpkg/pkg/httputil"
@@ -211,6 +214,15 @@ func (s *Storage) ensureTempDir() (string, error) {
 // copyBufferSize is the buffer shared by every entry of a tarball, so io.CopyBuffer does not allocate one per file.
 const copyBufferSize = 32 << 10
 
+// safeEntryName reports whether a tar entry name stays inside the package directory.
+func safeEntryName(name string) bool {
+	if name == "" || strings.ContainsRune(name, '\\') {
+		return false
+	}
+	clean := path.Clean(name)
+	return clean != "." && fs.ValidPath(clean)
+}
+
 // newEntryWriter returns the tar entry handler that stores each file as a content-addressed chunk and records it in the file map.
 func (s *Storage) newEntryWriter(pm *PathMap[File], tmpDir string) func(*tar.Header, *tar.Reader) error {
 	buf := make([]byte, copyBufferSize)
@@ -220,6 +232,9 @@ func (s *Storage) newEntryWriter(pm *PathMap[File], tmpDir string) func(*tar.Hea
 		}
 
 		name := tarHeader.Name
+		if !safeEntryName(name) {
+			return fmt.Errorf("unsafe tar entry %q", name)
+		}
 		tmpFile, err := os.CreateTemp(tmpDir, "tmp-*")
 		if err != nil {
 			return fmt.Errorf("create temp file in %s: %w", tmpDir, err)

@@ -195,6 +195,48 @@ func TestStorageFetchArtifactOfflineMiss(t *testing.T) {
 	}
 }
 
+func TestStorageRejectsUnsafeTarEntries(t *testing.T) {
+	tests := []struct {
+		name  string
+		entry string
+	}{
+		{"parent traversal", "package/../../../evil.js"},
+		{"bare parent", "../evil.js"},
+		{"absolute", "/etc/evil.js"},
+		{"windows separator", `package\..\..\evil.js`},
+		{"empty", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if safeEntryName(tc.entry) {
+				t.Fatalf("safeEntryName(%q) = true, want false", tc.entry)
+			}
+		})
+	}
+
+	for _, name := range []string{"package/package.json", "package/lib/util.js", "./package/index.js"} {
+		if !safeEntryName(name) {
+			t.Errorf("safeEntryName(%q) = false, want true", name)
+		}
+	}
+
+	archive := buildTarGz(t, []tarEntry{
+		{name: "package/package.json", body: `{"name":"demo","version":"1.0.0"}`},
+		{name: "package/../../../evil.js", body: "pwned"},
+	})
+	s := New(t.TempDir(), nil)
+	_, err := s.extractAndIndex(manifest.Dist{
+		Tarball:   "https://example.com/demo.tgz",
+		Integrity: integrityOf(t, "sha512", archive),
+	}, bytes.NewReader(archive))
+	if err == nil {
+		t.Fatal("expected an error for a tarball that escapes the package directory")
+	}
+	if !strings.Contains(err.Error(), "unsafe tar entry") {
+		t.Errorf("error = %v, want it to mention the unsafe entry", err)
+	}
+}
+
 func TestStorageIntegrationTarToIndex(t *testing.T) {
 	archive := buildTarGz(t, []tarEntry{
 		{name: "package/", typeflag: tar.TypeDir},
