@@ -103,30 +103,26 @@ func RunPack(cwd string, opts PackOptions) error {
 	}
 
 	tmpMap := concurrent.NewMap[string, *workspace.Package](0)
+	defer func() {
+		for tempPath := range tmpMap.Iterator() {
+			_ = os.Remove(tempPath)
+		}
+	}()
 
 	eg := concurrent.NewErrGroup()
 	for _, pkg := range pkgs {
-		name := pack.PackName(pkg.Name)
-		version := pkg.Version
 		pkg, err := ws.SyncedPackage(pkg)
 		if err != nil {
 			return err
 		}
 
 		eg.Delay(func() error {
-			tmpFilePath, err := os.CreateTemp(tmpDir, fmt.Sprintf("%s-%s-*.tgz", name, version))
+			tmpFilePath, err := createTarball(tmpDir, pi, pkg)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = tmpFilePath.Close() }()
-			tmpMap.Set(tmpFilePath.Name(), pkg)
-
-			gw := gzip.NewWriter(tmpFilePath)
-			defer func() { _ = gw.Close() }()
-			tw := tar.NewWriter(gw)
-			defer func() { _ = tw.Close() }()
-
-			return pi.Create(pkg, tw)
+			tmpMap.Set(tmpFilePath, pkg)
+			return nil
 		})
 	}
 
@@ -152,4 +148,37 @@ func RunPack(cwd string, opts PackOptions) error {
 		return err
 	}
 	return nil
+}
+
+func createTarball(dir string, pi *pack.Init, pkg *workspace.Package) (string, error) {
+	tmpFile, err := os.CreateTemp(dir, fmt.Sprintf("%s-%s-*.tgz", pack.PackName(pkg.Name), pkg.Version))
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	discard := func(cause error) (string, error) {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("pack %s: %w", pkg.Name, cause)
+	}
+
+	gw := gzip.NewWriter(tmpFile)
+	tw := tar.NewWriter(gw)
+	if err := pi.Create(pkg, tw); err != nil {
+		_ = tw.Close()
+		_ = gw.Close()
+		return discard(err)
+	}
+	if err := tw.Close(); err != nil {
+		_ = gw.Close()
+		return discard(err)
+	}
+	if err := gw.Close(); err != nil {
+		return discard(err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("close tarball of %s: %w", pkg.Name, err)
+	}
+	return tmpPath, nil
 }

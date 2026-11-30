@@ -7,14 +7,35 @@ import (
 	"net/url"
 
 	"github.com/startracex/wangpkg/pkg/httputil"
+	"github.com/startracex/wangpkg/pkg/manifest"
 	"github.com/startracex/wangpkg/pkg/npmini"
 )
 
-// Published reports whether version of name is already on the registry.
-func Published(ni *npmini.NpmINI, rt http.RoundTripper, name, version string) (bool, error) {
-	reg, err := ni.GetRegistry(name)
+func Registry(m *manifest.Manifest, ni *npmini.NpmINI) (*url.URL, error) {
+	if s := m.PublishConfig.Registry; s != "" {
+		u, err := url.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("invalid publishConfig.registry %q: %w", s, err)
+		}
+		if u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return nil, fmt.Errorf("invalid publishConfig.registry %q", s)
+		}
+		return u, nil
+	}
+	if ni == nil {
+		return nil, fmt.Errorf("no npm config to resolve the registry of %s", m.Name)
+	}
+	u, err := ni.GetRegistry(m.Name)
 	if err != nil {
-		return false, fmt.Errorf("resolve registry for %s: %w", name, err)
+		return nil, fmt.Errorf("resolve registry for %s: %w", m.Name, err)
+	}
+	return u, nil
+}
+
+// Published reports whether version of name is already on the registry.
+func Published(reg *url.URL, rt http.RoundTripper, name, version string) (bool, error) {
+	if reg == nil {
+		return false, fmt.Errorf("registry is required to check whether %s@%s is published", name, version)
 	}
 	req, err := http.NewRequest(http.MethodGet, reg.JoinPath(name, version).String(), nil)
 	if err != nil {
@@ -29,10 +50,9 @@ func Published(ni *npmini.NpmINI, rt http.RoundTripper, name, version string) (b
 }
 
 // Visibility reports whether name is public on the registry.
-func Visibility(ni *npmini.NpmINI, rt http.RoundTripper, name string) (bool, error) {
-	reg, err := ni.GetRegistry(name)
-	if err != nil {
-		return false, fmt.Errorf("resolve registry for %s: %w", name, err)
+func Visibility(reg *url.URL, rt http.RoundTripper, name string) (bool, error) {
+	if reg == nil {
+		return false, fmt.Errorf("registry is required to read the visibility of %s", name)
 	}
 	req, err := http.NewRequest(http.MethodGet, reg.JoinPath(fmt.Sprintf("/-/package/%s/visibility", url.PathEscape(name))).String(), nil)
 	if err != nil {
@@ -48,10 +68,9 @@ func Visibility(ni *npmini.NpmINI, rt http.RoundTripper, name string) (bool, err
 }
 
 // PublishContent publishes package to the registry.
-func PublishContent(ni *npmini.NpmINI, rt http.RoundTripper, name string, body io.Reader) error {
-	reg, err := ni.GetRegistry(name)
-	if err != nil {
-		return fmt.Errorf("resolve registry for %s: %w", name, err)
+func PublishContent(reg *url.URL, rt http.RoundTripper, name string, body io.Reader) error {
+	if reg == nil {
+		return fmt.Errorf("registry is required to publish %s", name)
 	}
 	req, err := http.NewRequest(http.MethodPut, reg.JoinPath(url.PathEscape(name)).String(), body)
 	if err != nil {

@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 
@@ -16,7 +13,6 @@ import (
 	"github.com/startracex/wangpkg/pkg/constants"
 	"github.com/startracex/wangpkg/pkg/execute"
 	"github.com/startracex/wangpkg/pkg/filters"
-	"github.com/startracex/wangpkg/pkg/manifest"
 	"github.com/startracex/wangpkg/pkg/npmconfig"
 	"github.com/startracex/wangpkg/pkg/npmini"
 	"github.com/startracex/wangpkg/pkg/pack"
@@ -121,27 +117,16 @@ func RunPublish(cwd string, opts PublishOptions) error {
 
 	eg := concurrent.NewErrGroup()
 	for _, pkg := range pkgs {
-		name := pack.PackName(pkg.Name)
-		version := pkg.Version
 		pkg, err := ws.SyncedPackage(pkg)
 		if err != nil {
 			return err
 		}
 		eg.Delay(func() error {
-			tmpFile, err := os.CreateTemp(tmpDir, fmt.Sprintf("%s-%s-*.tgz", name, version))
+			tmpFilePath, err := createTarball(tmpDir, pi, pkg)
 			if err != nil {
 				return err
 			}
-			defer func() { _ = tmpFile.Close() }()
-			gw := gzip.NewWriter(tmpFile)
-			defer func() { _ = gw.Close() }()
-			tw := tar.NewWriter(gw)
-			defer func() { _ = tw.Close() }()
-
-			if err := pi.Create(pkg, tw); err != nil {
-				return err
-			}
-			tmpMap.Set(tmpFile.Name(), pkg)
+			tmpMap.Set(tmpFilePath, pkg)
 			return nil
 		})
 	}
@@ -149,11 +134,17 @@ func RunPublish(cwd string, opts PublishOptions) error {
 		return err
 	}
 
+	defer func() {
+		for tmpFilePath := range tmpMap.Iterator() {
+			_ = os.Remove(tmpFilePath)
+		}
+	}()
+
 	ci := ciinfo.GetInfoFrom(ciinfo.EnvironMap(os.Environ()), vendors.All)
 	eg = concurrent.NewErrGroup()
 	for tmpFilePath, pkg := range tmpMap.Iterator() {
 		eg.Delay(func() error {
-			regURL, err := getRegistry(pkg.Manifest, ni)
+			reg, err := publish.Registry(pkg.Manifest, ni)
 			if err != nil {
 				return err
 			}
@@ -175,7 +166,7 @@ func RunPublish(cwd string, opts PublishOptions) error {
 				Access:     access,
 				Provenance: opts.Provenance,
 				Manifest:   pkg.Manifest,
-				Registry:   regURL,
+				Registry:   reg,
 			})
 			if err != nil {
 				return err
@@ -195,11 +186,20 @@ func RunPublish(cwd string, opts PublishOptions) error {
 }
 
 func packagesToPublish(pkgs []*workspace.Package, ni *npmini.NpmINI, rt http.RoundTripper) ([]*workspace.Package, error) {
+	for _, p := range pkgs {
+		if p.Manifest.Private.Bool() {
+			return nil, fmt.Errorf("%s is marked private and cannot be published", p.Manifest.Name)
+		}
+	}
 	m := concurrent.NewMap[*workspace.Package, struct{}](len(pkgs))
 	eg := concurrent.NewErrGroup()
 	for _, p := range pkgs {
 		eg.Delay(func() error {
-			ok, err := publish.Published(ni, rt, p.Manifest.Name, p.Manifest.Version)
+			reg, err := publish.Registry(p.Manifest, ni)
+			if err != nil {
+				return err
+			}
+			ok, err := publish.Published(reg, rt, p.Manifest.Name, p.Manifest.Version)
 			if err != nil {
 				return err
 			}
@@ -217,12 +217,4 @@ func packagesToPublish(pkgs []*workspace.Package, ni *npmini.NpmINI, rt http.Rou
 		result = append(result, p)
 	}
 	return result, nil
-}
-
-func getRegistry(m *manifest.Manifest, ni *npmini.NpmINI) (*url.URL, error) {
-	s := m.PublishConfig.Registry
-	if s != "" {
-		return url.Parse(s)
-	}
-	return ni.GetRegistry(m.Name)
 }

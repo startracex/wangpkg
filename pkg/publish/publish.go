@@ -79,6 +79,9 @@ func Publish(opts Options) (*protobundle.Bundle, error) {
 	if _, err := semver.StrictNewVersion(opts.Version); err != nil {
 		return nil, fmt.Errorf("invalid version %s", opts.Version)
 	}
+	if err := opts.resolveRegistry(); err != nil {
+		return nil, err
+	}
 	if err := opts.resolveAccess(); err != nil {
 		return nil, err
 	}
@@ -155,13 +158,25 @@ func Publish(opts Options) (*protobundle.Bundle, error) {
 	return bundle, opts.doPublish(body)
 }
 
+func (opts *Options) resolveRegistry() error {
+	if opts.Registry != nil {
+		return nil
+	}
+	reg, err := Registry(opts.Manifest, opts.NpmINI)
+	if err != nil {
+		return err
+	}
+	opts.Registry = reg
+	return nil
+}
+
 // resolveAccess fills opts.Access from the flag or registry visibility.
 func (opts *Options) resolveAccess() error {
 	switch opts.Access {
 	case "public", "restricted":
 		return nil
 	case "":
-		public, err := Visibility(opts.NpmINI, opts.Transport, opts.Name)
+		public, err := Visibility(opts.Registry, opts.Transport, opts.Name)
 		if err != nil {
 			return err
 		}
@@ -353,7 +368,7 @@ func (opts Options) doPublish(body PublishBody) error {
 	if err := json.MarshalWrite(out, body); err != nil {
 		return err
 	}
-	return PublishContent(opts.NpmINI, opts.Transport, opts.Name, out)
+	return PublishContent(opts.Registry, opts.Transport, opts.Name, out)
 }
 
 var gitlabEnvKeys = []string{

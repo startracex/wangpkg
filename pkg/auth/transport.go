@@ -67,10 +67,8 @@ func NewTransport(ni *npmini.NpmINI, tr http.RoundTripper) http.RoundTripper {
 	attempts.RetryWaitMin = 200 * time.Millisecond
 	attempts.RetryWaitMax = 2 * time.Second
 	attempts.RetryMax = 2
-	attempts.HTTPClient = &http.Client{
-		Transport: &lazyAuth{ni: ni, tr: tr},
-		Timeout:   30 * time.Second,
-	}
+	authed := &lazyAuth{ni: ni, tr: tr}
+	attempts.HTTPClient = &http.Client{Transport: authed}
 	attempts.ErrorHandler = func(resp *http.Response, err error, _ int) (*http.Response, error) {
 		if resp != nil {
 			return resp, nil
@@ -78,7 +76,25 @@ func NewTransport(ni *npmini.NpmINI, tr http.RoundTripper) http.RoundTripper {
 		return nil, err
 	}
 
-	return &retryablehttp.RoundTripper{Client: attempts}
+	return &methodAwareTransport{
+		idempotent: &retryablehttp.RoundTripper{Client: attempts},
+		direct:     authed,
+	}
+}
+
+// methodAwareTransport retries idempotent requests only, so a non-idempotent publish is never sent twice.
+type methodAwareTransport struct {
+	idempotent http.RoundTripper
+	direct     http.RoundTripper
+}
+
+func (t *methodAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch req.Method {
+	case http.MethodGet, http.MethodHead:
+		return t.idempotent.RoundTrip(req)
+	default:
+		return t.direct.RoundTrip(req)
+	}
 }
 
 type lazyAuth struct {

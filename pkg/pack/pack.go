@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	ignore "github.com/sabhiram/go-gitignore"
@@ -119,8 +121,12 @@ type Init struct {
 func (i *Init) Create(pkg *workspace.Package, writer *tar.Writer) (err error) {
 	prefix := i.Prefix
 	paths, err := IncludeFileMap(pkg)
+	if err != nil {
+		return fmt.Errorf("collect files of %s: %w", pkg.Name, err)
+	}
 	hasLicense := false
-	for rel, abs := range paths {
+	for _, rel := range slices.Sorted(maps.Keys(paths)) {
+		abs := paths[rel]
 		name := filepath.ToSlash(filepath.Join(prefix, rel))
 		if abs == pkg.FilePath {
 			if err := writeSyncedManifest(pkg, name, writer); err != nil {
@@ -142,9 +148,6 @@ func (i *Init) Create(pkg *workspace.Package, writer *tar.Writer) (err error) {
 				return fmt.Errorf("write license %s: %w", filePath, err)
 			}
 		}
-	}
-	if err != nil {
-		return fmt.Errorf("collect files of %s: %w", pkg.Name, err)
 	}
 	return nil
 }

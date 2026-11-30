@@ -8,6 +8,7 @@ import (
 
 	"github.com/startracex/ciinfo"
 	"github.com/startracex/wangpkg/pkg/manifest"
+	"github.com/startracex/wangpkg/pkg/npmini"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -237,6 +238,68 @@ func TestNewStruct(t *testing.T) {
 	}
 	if got.AsMap()["flag"] != true {
 		t.Errorf("flag = %v", got.AsMap()["flag"])
+	}
+}
+
+func TestResolveRegistry(t *testing.T) {
+	explicit, err := url.Parse("https://explicit.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := testOptions(nil, nil)
+	opts.Registry = explicit
+	opts.PublishConfig.Registry = "https://publish-config.example"
+	if err := opts.resolveRegistry(); err != nil {
+		t.Fatal(err)
+	}
+	if opts.Registry.String() != explicit.String() {
+		t.Fatalf("registry = %s, want the value already set", opts.Registry)
+	}
+
+	opts = testOptions(nil, nil)
+	opts.Registry = nil
+	opts.PublishConfig.Registry = "https://publish-config.example/registry/"
+	if err := opts.resolveRegistry(); err != nil {
+		t.Fatal(err)
+	}
+	if opts.Registry.String() != "https://publish-config.example/registry/" {
+		t.Fatalf("registry = %s, want publishConfig.registry", opts.Registry)
+	}
+
+	opts.Registry = nil
+	opts.PublishConfig.Registry = "example.com"
+	if err := opts.resolveRegistry(); err == nil {
+		t.Fatal("expected an error for publishConfig.registry without a scheme")
+	}
+
+	ni := npmini.New()
+	ni.Set("registry", "https://npm.example/")
+	ni.Set("@scope:registry", "https://scope.example/")
+	opts = testOptions(nil, nil)
+	opts.Registry = nil
+	opts.NpmINI = ni
+	if err := opts.resolveRegistry(); err != nil {
+		t.Fatal(err)
+	}
+	if opts.Registry.String() != "https://scope.example/" {
+		t.Fatalf("registry = %s, want the scoped npm config", opts.Registry)
+	}
+
+	opts = testOptions(nil, nil)
+	opts.Registry = nil
+	opts.Name = "demo"
+	opts.NpmINI = ni
+	if err := opts.resolveRegistry(); err != nil {
+		t.Fatal(err)
+	}
+	if opts.Registry.String() != "https://npm.example/" {
+		t.Fatalf("registry = %s, want the default npm config", opts.Registry)
+	}
+
+	opts = testOptions(nil, nil)
+	opts.Registry = nil
+	if err := opts.resolveRegistry(); err == nil {
+		t.Fatal("expected an error when registry cannot be inferred")
 	}
 }
 
