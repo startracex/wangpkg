@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"github.com/startracex/wangpkg/pkg/deps"
 	"github.com/startracex/wangpkg/pkg/lockfile"
@@ -60,27 +61,32 @@ func (r *Resolver) resolveBatch(opts batchOptions) (map[string]*ResolvedNode, er
 			depLockPkg *lockfile.Package
 			err        error
 		)
-		if r.skipLockfile(alias) {
+
+		lockedVersion := ""
+		if !r.skipLockfile(alias) && opts.LockfilePackage != nil {
+			resolution, ok := opts.LockfilePackage.Resolutions.Get(alias)
+			if ok && lockedResolutionAccepted(meta.Version, resolution.Resolved) {
+				lockedVersion = resolution.Resolved
+			}
+		}
+
+		switch {
+		case r.skipLockfile(alias):
 			version := meta.Version
 			if r.Latest {
 				version = "*"
 			}
 			depSpec, err = specifier.Parse(specifier.JoinAlias(alias, version))
-		} else {
-			if opts.LockfilePackage != nil {
-				if resolution, ok := opts.LockfilePackage.Resolutions.Get(alias); ok {
-					depSpec, err = specifier.Parse(specifier.JoinAlias(alias, resolution.Resolved))
-				}
-			}
-			if depSpec == nil {
-				depSpec, err = specifier.Parse(specifier.JoinAlias(alias, meta.Version))
-			}
+		case lockedVersion != "":
+			depSpec, err = specifier.Parse(specifier.JoinAlias(alias, lockedVersion))
+		default:
+			depSpec, err = specifier.Parse(specifier.JoinAlias(alias, meta.Version))
 		}
 		if err != nil {
 			return nil, fmt.Errorf("parse specifier of %s: %w", alias, err)
 		}
 
-		if !r.skipLockfile(alias) && opts.LockfilePackage != nil {
+		if lockedVersion != "" {
 			depLockPkg, _ = r.Lockfile.LookupResolvedPackage(opts.LockfilePackage, alias)
 		}
 
@@ -134,7 +140,9 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 		ctx = concurrent.WithCallGroupToken(context.Background())
 	}
 
-	return r.resolveNodes.DoContext(ctx, opts.Specifier.String(), func() (*ResolvedNode, error) {
+	key := opts.Specifier.String()
+	truncated := false
+	node, err := r.resolveNodes.DoContext(ctx, key, func() (*ResolvedNode, error) {
 		current := opts.History.push(opts.Specifier)
 
 		prr, err := r.resolveWithPeers(opts)
@@ -190,6 +198,7 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 
 		for alias, depResult := range prr.Dependencies.Iterator() {
 			if current.contains(alias) {
+				truncated = true
 				continue
 			}
 			depNode, err := r.resolveNode(
@@ -211,6 +220,13 @@ func (r *Resolver) resolveNode(opts ResolveOptions) (*ResolvedNode, error) {
 
 		return node, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if truncated {
+		r.resolveNodes.Forget(key)
+	}
+	return node, nil
 }
 
 func (r *Resolver) findLockfilePackage(spec specifier.Specifier) *lockfile.Package {
@@ -219,4 +235,30 @@ func (r *Resolver) findLockfilePackage(spec specifier.Specifier) *lockfile.Packa
 	}
 	pkg, _ := r.Lockfile.Packages.Get(spec.String())
 	return pkg
+}
+
+func lockedResolutionAccepted(request, resolved string) bool {
+	if !isVersionOrConstraint(request) {
+		return true
+	}
+	resolvedSpec, err := specifier.Parse(resolved)
+	if err != nil {
+		return false
+	}
+	regSpec, ok := resolvedSpec.(*specifier.RegistrySpecifier)
+	if !ok {
+		return false
+	}
+	return checkVersionSatisfies(regSpec.Version, request)
+}
+
+func isVersionOrConstraint(request string) bool {
+	if request == "" || request == "*" {
+		return true
+	}
+	if _, err := semver.NewVersion(request); err == nil {
+		return true
+	}
+	_, err := semver.NewConstraint(request)
+	return err == nil
 }

@@ -286,6 +286,7 @@ func (r *Resolver) resolveManifest(opts ResolveOptions) (*ResolveResult, error) 
 }
 
 func (result *ResolveResult) ensureExpanded(r *Resolver, opts ResolveOptions) error {
+	dropped := false
 	result.expandOnce.Do(func() {
 		var childLockfilePackage *lockfile.Package
 		if r.Lockfile != nil {
@@ -300,7 +301,7 @@ func (result *ResolveResult) ensureExpanded(r *Resolver, opts ResolveOptions) er
 				childLockfilePackage, _ = r.Lockfile.Packages.Get(spec.String())
 			}
 		}
-		result.expandErr = r.expandDeps(ResolveOptions{
+		dropped, result.expandErr = r.expandDeps(ResolveOptions{
 			Specifier:       result.Specifier,
 			DependencyMeta:  opts.DependencyMeta,
 			LockfilePackage: childLockfilePackage,
@@ -308,10 +309,13 @@ func (result *ResolveResult) ensureExpanded(r *Resolver, opts ResolveOptions) er
 			PeerContext:     opts.PeerContext,
 		}, result)
 	})
+	if dropped {
+		r.resolveResults.Forget(opts.ResolveKey())
+	}
 	return result.expandErr
 }
 
-func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error {
+func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) (dropped bool, err error) {
 	peerContext := opts.PeerContext.Clone()
 	peerContext[opts.Specifier.Alias()] = result.Specifier
 
@@ -322,6 +326,7 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 	if opts.LockfilePackage != nil && r.preferLockfileMeta() {
 		for alias, resolution := range opts.LockfilePackage.Resolutions.Iterator() {
 			if history.contains(alias) {
+				dropped = true
 				continue
 			}
 
@@ -337,7 +342,7 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 			}
 			depSpec, err := specifier.Parse(specifier.JoinAlias(alias, resolution.Resolved))
 			if err != nil {
-				return fmt.Errorf("parse specifier of %s: %w", alias, err)
+				return false, fmt.Errorf("parse specifier of %s: %w", alias, err)
 			}
 			depsOpts = append(depsOpts, r.newDepOptions(depSpec, meta, opts, history, peerContext))
 		}
@@ -351,12 +356,13 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 		depsMeta := result.Manifest.DependenciesMeta(depsMode)
 		for alias, meta := range depsMeta {
 			if history.contains(alias) {
+				dropped = true
 				continue
 			}
 
 			depSpec, err := specifier.Parse(specifier.JoinAlias(alias, meta.Version))
 			if err != nil {
-				return fmt.Errorf("parse specifier of %s: %w", alias, err)
+				return false, fmt.Errorf("parse specifier of %s: %w", alias, err)
 			}
 			depsOpts = append(depsOpts, r.newDepOptions(depSpec, meta, opts, history, peerContext))
 		}
@@ -386,20 +392,24 @@ func (r *Resolver) expandDeps(opts ResolveOptions, result *ResolveResult) error 
 	}
 
 	// Drop peer requests that would cycle back through history.
+	var cyclingPeers []string
 	for peerName := range result.PeerRequests.Iterator() {
 		if history.contains(peerName) {
-			result.PeerRequests.Delete(peerName)
+			cyclingPeers = append(cyclingPeers, peerName)
 		}
+	}
+	for _, peerName := range cyclingPeers {
+		result.PeerRequests.Delete(peerName)
 	}
 
 	for _, depOpts := range depsOpts {
 		depResult, err := r.Resolve(depOpts)
 		if err != nil {
-			return err
+			return false, err
 		}
 		result.Dependencies.Set(depOpts.Specifier.Alias(), depResult)
 	}
-	return nil
+	return dropped, nil
 }
 
 func (r *Resolver) newDepOptions(depSpec specifier.Specifier, meta manifest.DependencyMeta, opts ResolveOptions, history *history, peerContext PeerContext) ResolveOptions {
