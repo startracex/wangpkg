@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/startracex/wangpkg/pkg/manifest"
 )
@@ -30,21 +30,14 @@ func newHash(a string) (hash.Hash, error) {
 	return nil, fmt.Errorf("unsupported integrity algorithm %q", a)
 }
 
-// syncAndClose flushes a file to disk and closes it.
-func syncAndClose(f *os.File) error {
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sync file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close file: %w", err)
-	}
-	return nil
-}
-
 // chunkSlice splits input into pieces of the given rune lengths; the remainder becomes a final piece.
 func chunkSlice(input string, segments []int) []string {
 	if len(segments) == 0 {
 		return []string{input}
+	}
+	// Hex digests and other ASCII inputs can be sliced by byte, avoiding a rune copy per call.
+	if isASCII(input) {
+		return chunkASCIISlice(input, segments)
 	}
 	result := make([]string, 0, len(segments))
 	runes := []rune(input)
@@ -65,6 +58,36 @@ func chunkSlice(input string, segments []int) []string {
 		result = append(result, string(runes[pos:]))
 	}
 	return result
+}
+
+func chunkASCIISlice(input string, segments []int) []string {
+	result := make([]string, 0, len(segments))
+	pos := 0
+	for _, segment := range segments {
+		if segment < 0 {
+			panic("negative segments")
+		}
+
+		end := min(pos+segment, len(input))
+		result = append(result, input[pos:end])
+		pos = end
+		if pos >= len(input) {
+			break
+		}
+	}
+	if pos < len(input) {
+		result = append(result, input[pos:])
+	}
+	return result
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // chunkPath turns a hash into a nested path, one directory per segment.

@@ -66,18 +66,28 @@ func shrinkPrefix(prefix, name string) string {
 		return ""
 	}
 
-	pParts := strings.Split(prefix, "/")
-	nParts := strings.Split(name, "/")
-
-	size := min(len(pParts), len(nParts)-1)
-
-	i := 0
-	for i < size && pParts[i] == nParts[i] {
-		i++
-	}
-
-	if i == 0 {
+	// The parent directory of name: the common prefix can never cover its last segment.
+	dirEnd := strings.LastIndexByte(name, '/')
+	if dirEnd < 0 {
 		return ""
 	}
-	return path.Join(pParts[:i]...)
+	dir := name[:dirEnd]
+
+	if len(dir) >= len(prefix) && dir[:len(prefix)] == prefix &&
+		(len(dir) == len(prefix) || dir[len(prefix)] == '/') {
+		return prefix
+	}
+
+	limit := min(len(prefix), len(dir))
+	i := 0
+	for i < limit && prefix[i] == dir[i] {
+		i++
+	}
+	if i == limit && len(dir) == limit {
+		return dir
+	}
+	if j := strings.LastIndexByte(prefix[:i], '/'); j >= 0 {
+		return prefix[:j]
+	}
+	return ""
 }
