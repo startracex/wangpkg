@@ -72,6 +72,13 @@ func CopyFile(src, dst string) error {
 	return err
 }
 
+func CopyFileIfAbsent(src, dst string) error {
+	if _, err := os.Lstat(dst); err == nil {
+		return nil
+	}
+	return CopyFile(src, dst)
+}
+
 func MoveFile(src, dst string) error {
 	err := os.Rename(src, dst)
 	if err == nil {

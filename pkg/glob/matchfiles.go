@@ -43,14 +43,12 @@ func MatchFiles(patterns []string, opts Options) ([]string, error) {
 				return err
 			}
 
-			info, lerr := d.Info()
-			if lerr != nil {
-				return nil
-			}
+			// DirEntry already carries the type of the entry, so no extra stat is needed.
+			isDir := d.IsDir()
 
 			if d.Type()&os.ModeSymlink != 0 {
 				if !opts.FollowSymlinks {
-					if d.IsDir() {
+					if isDir {
 						return filepath.SkipDir
 					}
 					return nil
@@ -60,7 +58,8 @@ func MatchFiles(patterns []string, opts Options) ([]string, error) {
 				if err != nil {
 					return nil
 				}
-				if realInfo.IsDir() {
+				isDir = realInfo.IsDir()
+				if isDir {
 					realPath, _ := filepath.EvalSymlinks(path)
 					if _, seen := visited[realPath]; seen {
 						return filepath.SkipDir
@@ -68,7 +67,6 @@ func MatchFiles(patterns []string, opts Options) ([]string, error) {
 					visited[realPath] = struct{}{}
 					return walk(realPath)
 				}
-				info = realInfo
 			}
 
 			rel, err := filepath.Rel(opts.Dir, path)
@@ -76,10 +74,10 @@ func MatchFiles(patterns []string, opts Options) ([]string, error) {
 				return nil
 			}
 
-			if opts.DirOnly && !info.IsDir() {
+			if opts.DirOnly && !isDir {
 				return nil
 			}
-			if opts.FileOnly && info.IsDir() {
+			if opts.FileOnly && isDir {
 				return nil
 			}
 
@@ -87,7 +85,7 @@ func MatchFiles(patterns []string, opts Options) ([]string, error) {
 
 			for _, re := range excludes {
 				if re.MatchString(rel) {
-					if info.IsDir() {
+					if isDir {
 						return filepath.SkipDir
 					}
 					return nil
@@ -112,7 +110,7 @@ func MatchFiles(patterns []string, opts Options) ([]string, error) {
 					return nil
 				}
 
-				if opts.ExpandDirs && info.IsDir() {
+				if opts.ExpandDirs && isDir {
 					expandedDirs[rel] = struct{}{}
 				}
 			}

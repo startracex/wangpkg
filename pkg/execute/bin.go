@@ -104,7 +104,7 @@ func writeScripts(name, exec string) error {
 		name + ".ps1": formatPWSH(exec),
 		name + ".cmd": formatCMD(exec),
 	} {
-		if err := os.WriteFile(name, data, 0o755); err != nil {
+		if err := osutil.WriteFileIfNotEqual(name, data, 0o755); err != nil {
 			return err
 		}
 	}
