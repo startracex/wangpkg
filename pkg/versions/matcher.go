@@ -3,6 +3,7 @@ package versions
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -121,6 +122,6 @@ func (m *Matcher) String() string {
 	for key := range m.Constraints {
 		keys = append(keys, key)
 	}
-
+	slices.Sort(keys)
 	return strings.Join(keys, ", ")
 }
