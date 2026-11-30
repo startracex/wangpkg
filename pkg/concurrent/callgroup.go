@@ -91,6 +91,12 @@ func (s *CallGroup[T]) DoContextFunc(ctx context.Context, key string, fn func(co
 	})
 }
 
+func (s *CallGroup[T]) Forget(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.entries, key)
+}
+
 func (s *CallGroup[T]) entry(key string) *identityEntry[T] {
 	s.mu.RLock()
 	entry := s.entries[key]

@@ -6,8 +6,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/startracex/wangpkg/pkg/httputil"
 	"github.com/startracex/wangpkg/pkg/manifest"
 )
 
@@ -170,6 +172,23 @@ func TestStorageFetchArtifactInvalidIntegrity(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected an error for an undecodable integrity")
+	}
+	if got != nil {
+		t.Errorf("got = %v, want nil", got)
+	}
+}
+
+func TestStorageFetchArtifactOfflineMiss(t *testing.T) {
+	s := New(t.TempDir(), httputil.OfflineTransport())
+	got, err := s.FetchArtifact(manifest.Dist{
+		Tarball:   "https://example.com/demo.tgz",
+		Integrity: sampleIntegrity(t),
+	})
+	if err == nil {
+		t.Fatal("expected an error when the artifact is not stored")
+	}
+	if !strings.Contains(err.Error(), "offline mode") {
+		t.Errorf("error = %v, want it to mention offline mode", err)
 	}
 	if got != nil {
 		t.Errorf("got = %v, want nil", got)

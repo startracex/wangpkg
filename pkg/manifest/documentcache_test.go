@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/startracex/wangpkg/pkg/httputil"
 	"github.com/startracex/wangpkg/pkg/npmini"
 	"github.com/startracex/wangpkg/pkg/specifier"
 )
@@ -38,7 +39,7 @@ func TestDocumentCacheConcurrentFetch(t *testing.T) {
 	ni.Set("registry", srv.URL)
 	spec := &specifier.RegistrySpecifier{Scheme: "npm", Name: name}
 
-	dc := NewDocumentCache(128, os.TempDir(), 10*time.Minute, false)
+	dc := NewDocumentCache(128, os.TempDir(), 10*time.Minute, false, false)
 
 	const goroutines = 64
 	var wg sync.WaitGroup
@@ -99,7 +100,7 @@ func TestDocumentCacheConcurrentManyPackages(t *testing.T) {
 
 	ni := npmini.New()
 	ni.Set("registry", srv.URL)
-	dc := NewDocumentCache(128, os.TempDir(), 10*time.Minute, false)
+	dc := NewDocumentCache(128, os.TempDir(), 10*time.Minute, false, false)
 
 	const pkgs = 200
 	var wg sync.WaitGroup
@@ -131,6 +132,59 @@ func TestDocumentCacheConcurrentManyPackages(t *testing.T) {
 	}
 }
 
+func TestDocumentCacheOfflineUsesStaleCache(t *testing.T) {
+	uniq := fmt.Sprintf("%d-%d", os.Getpid(), dcRun.Add(1))
+	name := "pkg-" + uniq
+	body := fmt.Sprintf(`{"name":%q,"versions":{},"dist-tags":{},"time":{}}`, name)
+
+	var mu sync.Mutex
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		w.Header().Set("ETag", "v1")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	ni := npmini.New()
+	ni.Set("registry", srv.URL)
+	spec := &specifier.RegistrySpecifier{Scheme: "npm", Name: name}
+	dir := t.TempDir()
+
+	online := NewDocumentCache(128, dir, time.Millisecond, true, false)
+	if _, err := online.FetchDocument(spec, ni, http.DefaultTransport); err != nil {
+		t.Fatalf("online fetch: %v", err)
+	}
+	mu.Lock()
+	before := hits
+	mu.Unlock()
+
+	// The entry is stale by now; offline mode must still serve it, without any request.
+	time.Sleep(5 * time.Millisecond)
+	offline := NewDocumentCache(128, dir, time.Millisecond, true, true)
+	doc, err := offline.FetchDocument(spec, ni, httputil.OfflineTransport())
+	if err != nil {
+		t.Fatalf("offline fetch: %v", err)
+	}
+	if doc.Name != name {
+		t.Fatalf("offline doc.Name = %q, want %q", doc.Name, name)
+	}
+	mu.Lock()
+	after := hits
+	mu.Unlock()
+	if after != before {
+		t.Fatalf("origin hits changed from %d to %d in offline mode", before, after)
+	}
+
+	missing := &specifier.RegistrySpecifier{Scheme: "npm", Name: "missing-" + uniq}
+	_, err = offline.FetchDocument(missing, ni, httputil.OfflineTransport())
+	if err == nil || !strings.Contains(err.Error(), "offline mode") {
+		t.Fatalf("offline miss error = %v, want an offline mode error", err)
+	}
+}
+
 func TestDocumentCacheConcurrentDedup(t *testing.T) {
 	uniq := fmt.Sprintf("%d-%d", os.Getpid(), dcRun.Add(1))
 	name := "pkg-" + uniq
@@ -152,7 +206,7 @@ func TestDocumentCacheConcurrentDedup(t *testing.T) {
 	ni.Set("registry", srv.URL)
 	spec := &specifier.RegistrySpecifier{Scheme: "npm", Name: name}
 
-	dc := NewDocumentCache(128, os.TempDir(), 10*time.Minute, false)
+	dc := NewDocumentCache(128, os.TempDir(), 10*time.Minute, false, false)
 
 	const goroutines = 64
 	var wg sync.WaitGroup

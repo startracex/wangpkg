@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"github.com/startracex/wangpkg/pkg/constants"
@@ -15,6 +16,7 @@ import (
 	"github.com/startracex/wangpkg/pkg/execute"
 	"github.com/startracex/wangpkg/pkg/fmtutil"
 	"github.com/startracex/wangpkg/pkg/lockfile"
+	"github.com/startracex/wangpkg/pkg/manifest"
 	"github.com/startracex/wangpkg/pkg/osutil"
 	"github.com/startracex/wangpkg/pkg/platform"
 	"github.com/startracex/wangpkg/pkg/resolve"
@@ -31,7 +33,6 @@ func storeName(name, version string) string {
 
 type InstallResult struct {
 	ResolvedNode *resolve.ResolvedNode
-	FileMap      *storage.FileMap
 	DistPath     string
 	Links        []Link
 	TopLevel     bool
@@ -43,6 +44,12 @@ type Link struct {
 	Source string
 }
 
+// materializeState guards the one-time file materialization of a distribution directory.
+type materializeState struct {
+	once sync.Once
+	err  error
+}
+
 type Installer struct {
 	Storage        *storage.Storage
 	Lockfile       *lockfile.Lockfile
@@ -52,6 +59,8 @@ type Installer struct {
 	Workspace      *workspace.Workspace
 	Locked         bool
 	Latest         bool
+
+	materialized concurrent.Map[string, *materializeState]
 }
 
 // InstallWorkspace installs the resolved nodes of every workspace package.
@@ -76,10 +85,6 @@ func (i *Installer) InstallWorkspace(n map[*workspace.Package]map[string]*resolv
 	}
 	results := m.Map()
 
-	if err := i.copyFiles(results); err != nil {
-		return nil, fmt.Errorf("copy files: %w", err)
-	}
-
 	if err := i.writeBins(results); err != nil {
 		return nil, fmt.Errorf("write bins: %w", err)
 	}
@@ -95,45 +100,53 @@ func (i *Installer) InstallWorkspace(n map[*workspace.Package]map[string]*resolv
 	return results, nil
 }
 
-func (i *Installer) copyFiles(results map[*workspace.Package]map[string]*InstallResult) error {
-	eg := &concurrent.ErrGroup{Weighted: i.Weighted}
-	seen := concurrent.NewMap[string, struct{}](0)
-	for _, irs := range results {
-		for _, ir := range irs {
-			if ir.FileMap == nil {
-				continue
+func (i *Installer) materialize(distPath string, fm *storage.FileMap) error {
+	if fm == nil {
+		return nil
+	}
+	st := i.materialized.Take(distPath, func(old *materializeState, hasOld bool) (*materializeState, bool) {
+		if hasOld && old != nil {
+			return old, false
+		}
+		return new(materializeState), false
+	})
+	st.once.Do(func() { st.err = i.copyFileMap(distPath, fm) })
+	return st.err
+}
+
+// copyFileMap copies every stored chunk into the package directory;
+// node_modules keeps its own copies so editing an installed file cannot corrupt the content-addressed store.
+func (i *Installer) copyFileMap(distPath string, fm *storage.FileMap) error {
+	if err := os.MkdirAll(distPath, 0o755); err != nil {
+		return fmt.Errorf("create package dir %s: %w", distPath, err)
+	}
+
+	if i.Weighted != nil {
+		if err := i.Weighted.Acquire(context.Background(), 1); err != nil {
+			return fmt.Errorf("acquire disk slot: %w", err)
+		}
+		defer i.Weighted.Release(1)
+	}
+
+	dirs := make(map[string]struct{}, 8)
+	for name, file := range fm.Files {
+		dst := filepath.Join(distPath, name)
+		dir := filepath.Dir(dst)
+		if _, ok := dirs[dir]; !ok {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return fmt.Errorf("create dir %s: %w", dir, err)
 			}
-			distPath := ir.DistPath
-			var skip bool
-			seen.Take(distPath, func(old struct{}, has bool) (struct{}, bool) {
-				skip = has
-				return struct{}{}, false
-			})
-			if skip {
-				continue
-			}
-			eg.Delay(func() error {
-				for name, file := range ir.FileMap.Files {
-					dst := filepath.Join(distPath, name)
-					if _, err := os.Stat(dst); err == nil {
-						continue
-					}
-					if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-						return fmt.Errorf("create dir %s: %w", filepath.Dir(dst), err)
-					}
-					src, err := i.Storage.RealPath(file.Integrity)
-					if err != nil {
-						return fmt.Errorf("resolve stored path of %s: %w", name, err)
-					}
-					if err := osutil.CopyFile(src, dst); err != nil {
-						return fmt.Errorf("copy %s to %s: %w", src, dst, err)
-					}
-				}
-				return nil
-			})
+			dirs[dir] = struct{}{}
+		}
+		src, err := i.Storage.RealPath(file.Integrity)
+		if err != nil {
+			return fmt.Errorf("resolve stored path of %s: %w", name, err)
+		}
+		if err := osutil.CopyFileIfAbsent(src, dst); err != nil {
+			return fmt.Errorf("materialize %s: %w", name, err)
 		}
 	}
-	return eg.Wait()
+	return nil
 }
 
 func (i *Installer) writeBins(results map[*workspace.Package]map[string]*InstallResult) error {
@@ -328,7 +341,7 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 	}
 
 	mp := matchPlatform(node.Manifest, i.Platform)
-	distPath, fm, link, err := i.prepareArtifact(node, pkg, mp)
+	distPath, link, err := i.prepareArtifact(node, pkg, mp)
 	if err != nil {
 		return nil, annotateSpec(node.Specifier, err)
 	}
@@ -336,7 +349,6 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 	ir := &InstallResult{
 		ResolvedNode: node,
 		DistPath:     distPath,
-		FileMap:      fm,
 		Matched:      mp,
 	}
 	installed.Set(key, ir)
@@ -416,7 +428,7 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 	return ir, nil
 }
 
-func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.Package, shouldStore bool) (string, *storage.FileMap, *Link, error) {
+func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.Package, shouldStore bool) (string, *Link, error) {
 	switch spec := node.Specifier.(type) {
 	case *specifier.RegistrySpecifier:
 		pkgName := node.Manifest.Name
@@ -436,29 +448,24 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 			pkgName,
 		)
 		if !shouldStore {
-			return distPath, nil, nil, nil
+			return distPath, nil, nil
 		}
 		if info, err := os.Stat(distPath); err == nil && info.IsDir() {
 			// Package already materialized; skip filemap load/copy.
-			return distPath, nil, nil, nil
+			return distPath, nil, nil
 		}
-		if err := i.Weighted.Acquire(context.Background(), 1); err != nil {
-			return "", nil, nil, fmt.Errorf("acquire install slot: %w", err)
+		if err := i.materializeFetched(node, distPath); err != nil {
+			return "", nil, fmt.Errorf("fetch artifact of %s@%s: %w", pkgName, pkgVersion, err)
 		}
-		fm, err := i.Storage.FetchArtifact(node.Manifest.Dist)
-		i.Weighted.Release(1)
-		if err != nil {
-			return "", nil, nil, fmt.Errorf("fetch artifact of %s@%s: %w", pkgName, pkgVersion, err)
-		}
-		return distPath, fm, nil, nil
+		return distPath, nil, nil
 
 	case *specifier.LinkSpecifier:
 		pkgDir := filepath.Join(pkg.Dir, spec.Path)
 		distPath := filepath.Join(pkg.Dir, constants.ModulesDirName, spec.Alias())
 		if !shouldStore {
-			return distPath, nil, nil, nil
+			return distPath, nil, nil
 		}
-		return distPath, nil, &Link{Target: distPath, Source: pkgDir}, nil
+		return distPath, &Link{Target: distPath, Source: pkgDir}, nil
 
 	case *specifier.FileSpecifier:
 		srcPath := spec.Path
@@ -467,14 +474,14 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 		}
 		info, err := os.Stat(srcPath)
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("stat file dependency %s: %w", spec.Path, err)
+			return "", nil, fmt.Errorf("stat file dependency %s: %w", spec.Path, err)
 		}
 		if info.IsDir() {
 			distPath := filepath.Join(pkg.Dir, constants.ModulesDirName, spec.Alias())
 			if !shouldStore {
-				return distPath, nil, nil, nil
+				return distPath, nil, nil
 			}
-			return distPath, nil, &Link{Target: distPath, Source: srcPath}, nil
+			return distPath, &Link{Target: distPath, Source: srcPath}, nil
 		}
 		pkgName := node.Manifest.Name
 		if pkgName == "" {
@@ -493,21 +500,16 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 			pkgName,
 		)
 		if !shouldStore {
-			return distPath, nil, nil, nil
-		}
-		data, err := os.ReadFile(srcPath)
-		if err != nil {
-			return "", nil, nil, fmt.Errorf("read file tarball %s: %w", spec.Path, err)
+			return distPath, nil, nil
 		}
 		tarballURL := node.Manifest.Dist.Tarball
 		if tarballURL == "" {
 			tarballURL = "file://" + filepath.ToSlash(srcPath)
 		}
-		fm, _, err := i.Storage.ImportTarballBytes(tarballURL, data)
-		if err != nil {
-			return "", nil, nil, fmt.Errorf("import file tarball %s: %w", spec.Path, err)
+		if err := i.importLocalArtifact(node, distPath, srcPath, tarballURL); err != nil {
+			return "", nil, fmt.Errorf("import file tarball %s: %w", spec.Path, err)
 		}
-		return distPath, fm, nil, nil
+		return distPath, nil, nil
 
 	case *specifier.URLSpecifier:
 		pkgName := node.Manifest.Name
@@ -527,44 +529,87 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 			pkgName,
 		)
 		if !shouldStore {
-			return distPath, nil, nil, nil
+			return distPath, nil, nil
 		}
-		if err := i.Weighted.Acquire(context.Background(), 1); err != nil {
-			return "", nil, nil, fmt.Errorf("acquire install slot: %w", err)
+		if err := i.materializeFetched(node, distPath); err != nil {
+			return "", nil, fmt.Errorf("fetch url artifact %s: %w", spec.URL, err)
 		}
-		fm, err := i.Storage.FetchArtifact(node.Manifest.Dist)
-		i.Weighted.Release(1)
-		if err != nil {
-			return "", nil, nil, fmt.Errorf("fetch url artifact %s: %w", spec.URL, err)
-		}
-		return distPath, fm, nil, nil
+		return distPath, nil, nil
 
 	case *specifier.GitSpecifier:
 		if spec.Commit == "" {
-			return "", nil, nil, fmt.Errorf("git dependency %s is not pinned to a commit", spec)
+			return "", nil, fmt.Errorf("git dependency %s is not pinned to a commit", spec)
 		}
 		src := i.Storage.GitDir(spec.Commit)
 		if spec.Subpath != "" {
 			src = filepath.Join(src, filepath.FromSlash(spec.Subpath))
 		}
 		if !shouldStore {
-			return src, nil, nil, nil
+			return src, nil, nil
 		}
 		if _, err := os.Stat(filepath.Join(src, "package.json")); err != nil {
-			return "", nil, nil, fmt.Errorf("git checkout %s missing: %w", spec.Commit, err)
+			return "", nil, fmt.Errorf("git checkout %s missing: %w", spec.Commit, err)
 		}
-		return src, nil, nil, nil
+		return src, nil, nil
 
 	case *specifier.WorkspaceSpecifier:
 		targetPackage, ok := i.Workspace.NameOf(spec.Name)
 		if !ok {
-			return "", nil, nil, fmt.Errorf("workspace %s not found", spec.Name)
+			return "", nil, fmt.Errorf("workspace %s not found", spec.Name)
 		}
-		return targetPackage.Dir, nil, nil, nil
+		return targetPackage.Dir, nil, nil
 
 	default:
-		return "", nil, nil, fmt.Errorf("unsupported specifier type for installation: %T", node.Specifier)
+		return "", nil, fmt.Errorf("unsupported specifier type for installation: %T", node.Specifier)
 	}
+}
+
+func (i *Installer) fetchArtifact(d manifest.Dist) (*storage.FileMap, error) {
+	if i.Weighted != nil {
+		if err := i.Weighted.Acquire(context.Background(), 1); err != nil {
+			return nil, fmt.Errorf("acquire install slot: %w", err)
+		}
+		defer i.Weighted.Release(1)
+	}
+	return i.Storage.FetchArtifact(d)
+}
+
+func (i *Installer) materializeFetched(node *resolve.ResolvedNode, distPath string) error {
+	fm, err := i.fetchArtifact(node.Manifest.Dist)
+	if err != nil {
+		return err
+	}
+	if err := i.materialize(distPath, fm); err != nil {
+		return err
+	}
+	i.Storage.ForgetArtifact(node.Manifest.Dist)
+	return nil
+}
+
+func (i *Installer) importLocalArtifact(node *resolve.ResolvedNode, distPath, srcPath, tarballURL string) error {
+	file, err := os.Open(srcPath)
+	if err != nil {
+		return fmt.Errorf("open tarball %s: %w", srcPath, err)
+	}
+	defer func() { _ = file.Close() }()
+
+	var fm *storage.FileMap
+	indexed := node.Manifest.Dist.Integrity != ""
+	if indexed {
+		fm, err = i.Storage.ImportArtifact(node.Manifest.Dist, file)
+	} else {
+		fm, _, err = i.Storage.IngestTarball(tarballURL, file)
+	}
+	if err != nil {
+		return err
+	}
+	if err := i.materialize(distPath, fm); err != nil {
+		return err
+	}
+	if indexed {
+		i.Storage.ForgetArtifact(node.Manifest.Dist)
+	}
+	return nil
 }
 
 func (i *Installer) Save() error {

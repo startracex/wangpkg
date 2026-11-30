@@ -17,10 +17,11 @@ type DocumentCache struct {
 	docCache  *ristretto.Cache[string, *Document]
 	httpCache *httputil.Cache
 	group     singleflight.Group
+	offline   bool
 }
 
 // NewDocumentCache creates an in-memory and persistent registry metadata cache.
-func NewDocumentCache(docSize int64, docDir string, ttl time.Duration, forceTTL bool) *DocumentCache {
+func NewDocumentCache(docSize int64, docDir string, ttl time.Duration, forceTTL bool, offline bool) *DocumentCache {
 	if docSize <= 0 {
 		panic("negative size")
 	}
@@ -36,6 +37,7 @@ func NewDocumentCache(docSize int64, docDir string, ttl time.Duration, forceTTL 
 	return &DocumentCache{
 		docCache:  docCache,
 		httpCache: httpCache,
+		offline:   offline,
 	}
 }
 
@@ -54,9 +56,18 @@ func (c *DocumentCache) FetchDocument(spec *specifier.RegistrySpecifier, ni *npm
 		if err != nil {
 			return nil, fmt.Errorf("build document request for %s: %w", spec.Name, err)
 		}
-		resp, err := c.httpCache.Get(req, rt)
-		if err != nil {
-			return nil, fmt.Errorf("fetch document of %s: %w", spec.Name, err)
+		var resp *http.Response
+		if c.offline {
+			var ok bool
+			resp, ok = c.httpCache.GetStale(req)
+			if !ok {
+				return nil, fmt.Errorf("offline mode: metadata of %s is not cached", spec.Name)
+			}
+		} else {
+			resp, err = c.httpCache.Get(req, rt)
+			if err != nil {
+				return nil, fmt.Errorf("fetch document of %s: %w", spec.Name, err)
+			}
 		}
 		defer func() { _ = resp.Body.Close() }()
 		doc := new(Document)

@@ -2,11 +2,22 @@ package httputil
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 )
+
+// ErrOffline is returned for every request made in offline mode.
+var ErrOffline = errors.New("network access is disabled in offline mode")
+
+// OfflineTransport returns a transport that fails every request with ErrOffline.
+func OfflineTransport() http.RoundTripper {
+	return roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, ErrOffline
+	})
+}
 
 func CheckResponse(resp *http.Response, err error) (*http.Response, error) {
 	if err != nil {

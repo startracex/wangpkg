@@ -71,6 +71,16 @@ func (m *Matcher) Check(v *semver.Version) bool {
 	return m.checkConstraints(v)
 }
 
+// Exact returns the concrete version when one was requested instead of a constraint.
+func (m *Matcher) Exact() (*semver.Version, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.Version == nil {
+		return nil, false
+	}
+	return m.Version, true
+}
+
 // Resolve picks the version to use: the exact one when set, otherwise the highest available version satisfying every constraint.
 func (m *Matcher) Resolve[T any](v Map[T]) (*semver.Version, error) {
 	m.mu.RLock()

@@ -2,8 +2,8 @@ package resolve
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -60,12 +60,14 @@ func (r *Resolver) ResolveFileSpecifier(spec *specifier.FileSpecifier) (*manifes
 	if !isTarballPath(path) {
 		return nil, nil, fmt.Errorf("file dependency %s is neither a directory nor a tarball", spec.Path)
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read tarball %s: %w", path, err)
+		return nil, nil, fmt.Errorf("open tarball %s: %w", path, err)
 	}
+	defer func() { _ = file.Close() }()
+
 	tarballURL := "file://" + filepath.ToSlash(path)
-	fm, integrity, err := r.Storage.ImportTarballBytes(tarballURL, data)
+	fm, integrity, err := r.Storage.IngestTarball(tarballURL, file)
 	if err != nil {
 		return nil, nil, fmt.Errorf("import tarball %s: %w", path, err)
 	}
@@ -85,15 +87,14 @@ func (r *Resolver) ResolveURLSpecifier(spec *specifier.URLSpecifier) (*manifest.
 	}
 	resp, err := httputil.CheckResponse(r.Transport.RoundTrip(req))
 	if err != nil {
+		if errors.Is(err, httputil.ErrOffline) {
+			return nil, nil, fmt.Errorf("offline mode: cannot download %s", spec.URL)
+		}
 		return nil, nil, fmt.Errorf("download %s: %w", spec.URL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", spec.URL, err)
-	}
-	fm, integrity, err := r.Storage.ImportTarballBytes(spec.URL.String(), data)
+	fm, integrity, err := r.Storage.IngestTarball(spec.URL.String(), resp.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("import tarball %s: %w", spec.URL, err)
 	}
@@ -149,6 +150,10 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 			}
 			return m, spec.WithCommit(spec.Commit), nil
 		}
+	}
+
+	if r.Offline {
+		return nil, nil, fmt.Errorf("offline mode: git dependency %s is not checked out", spec)
 	}
 
 	tmpParent := filepath.Join(r.Storage.Dir, "git", "tmp")

@@ -47,6 +47,7 @@ var InstallCommand = &cli.Command{
 		flagNoPeer,
 		flagUpdate,
 		flagLatest,
+		flagOffline,
 	},
 	Action: func(ctx *cli.Context) error {
 		cwd, err := os.Getwd()
@@ -71,6 +72,7 @@ var InstallCommand = &cli.Command{
 			Prod:          ctx.Bool(flagProd.Name),
 			Update:        ctx.Bool(flagUpdate.Name),
 			Latest:        ctx.Bool(flagLatest.Name),
+			Offline:       ctx.Bool(flagOffline.Name),
 		})
 	},
 }
@@ -90,14 +92,21 @@ type InstallOptions struct {
 	Prod        bool
 	Update      bool
 	Latest      bool
+	Offline     bool
 }
 
 func RunInstall(cwd string, opts InstallOptions) error {
 	if opts.Locked && opts.Latest {
-		return fmt.Errorf("cannot use --update with --latest")
+		return fmt.Errorf("cannot use --latest with --locked")
 	}
 	if opts.Locked && opts.Update {
 		return fmt.Errorf("cannot use --update with --locked")
+	}
+	if opts.Offline && opts.Latest {
+		return fmt.Errorf("cannot use --offline with --latest")
+	}
+	if opts.Offline && opts.Update {
+		return fmt.Errorf("cannot use --offline with --update")
 	}
 	if opts.Latest {
 		opts.Update = true
@@ -202,7 +211,9 @@ func RunInstall(cwd string, opts InstallOptions) error {
 	}
 
 	rt := auth.NewTransport(ni, nil)
-	artifactRT := httputil.NewCache(filepath.Join(sd, "http"), 24*time.Hour, true).Transport(rt)
+	if opts.Offline {
+		rt = httputil.OfflineTransport()
+	}
 
 	resolver := &resolve.Resolver{
 		NpmINI:    ni,
@@ -212,14 +223,16 @@ func RunInstall(cwd string, opts InstallOptions) error {
 			filepath.Join(sd, "tmp"),
 			24*time.Hour,
 			!opts.Update,
+			opts.Offline,
 		),
 		Lockfile:       baseLockfile,
 		Workspace:      ws,
 		Weighted:       semaphore.NewWeighted(int64(max(1, opts.Concurrency))),
-		Storage:        storage.New(sd, artifactRT),
+		Storage:        storage.New(sd, rt),
 		Locked:         opts.Locked,
 		PreferLockfile: true,
 		NoPeer:         opts.NoPeer,
+		Offline:        opts.Offline,
 		Update:         opts.Update,
 		Latest:         opts.Latest,
 		UpdateAliases:  updateAliases,
@@ -387,8 +400,7 @@ func storeDir(n *npmini.NpmINI) (string, error) {
 	return dir, nil
 }
 
-// ensureAddSpecifierAlias fills a missing alias so package.json keys are never empty.
-// For local link/file directories it prefers the target package.json name.
+// ensureAddSpecifierAlias fills a missing alias so package.json keys are never empty, preferring the target package.json name for local link/file directories.
 func ensureAddSpecifierAlias(cwd string, spec specifier.Specifier) (specifier.Specifier, error) {
 	if spec.Alias() != "" {
 		return spec, nil

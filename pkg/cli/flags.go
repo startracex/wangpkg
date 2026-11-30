@@ -92,6 +92,10 @@ var (
 		Name:  "latest",
 		Usage: "upgrade dependencies to the highest published version, ignoring ranges.",
 	}
+	flagOffline = &cli.BoolFlag{
+		Name:  "offline",
+		Usage: "install only from the local store and metadata cache; never touch the network.",
+	}
 	flagSize = &cli.IntFlag{
 		Name:  "size",
 		Usage: "size to search packages.",

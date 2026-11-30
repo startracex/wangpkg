@@ -2,11 +2,11 @@ package storage
 
 import (
 	"archive/tar"
-	"bytes"
 	"context"
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -68,6 +68,9 @@ func (s *Storage) FetchArtifact(d manifest.Dist) (*FileMap, error) {
 		}
 		resp, err := httputil.CheckResponse(s.Transport.RoundTrip(req))
 		if err != nil {
+			if errors.Is(err, httputil.ErrOffline) {
+				return nil, fmt.Errorf("offline mode: tarball %s is not in the store", d.Tarball)
+			}
 			return nil, fmt.Errorf("download tarball %s: %w", d.Tarball, err)
 		}
 		defer func() { _ = resp.Body.Close() }()
@@ -76,8 +79,13 @@ func (s *Storage) FetchArtifact(d manifest.Dist) (*FileMap, error) {
 	})
 }
 
-// ImportTarball stores a local or already-downloaded tarball under d.Integrity.
-func (s *Storage) ImportTarball(d manifest.Dist, r io.Reader) (*FileMap, error) {
+// ForgetArtifact releases the in-memory file map of a distribution once its files are materialized.
+func (s *Storage) ForgetArtifact(d manifest.Dist) {
+	s.results.Forget(d.Integrity.String())
+}
+
+// ImportArtifact stores a local or already-downloaded tarball under d.Integrity.
+func (s *Storage) ImportArtifact(d manifest.Dist, r io.Reader) (*FileMap, error) {
 	ctx := concurrent.WithCallGroupToken(context.Background())
 	return s.results.DoContext(ctx, d.Integrity.String(), func() (*FileMap, error) {
 		if fm, ok, err := s.loadCachedFileMap(d.Integrity); err != nil {
@@ -89,12 +97,17 @@ func (s *Storage) ImportTarball(d manifest.Dist, r io.Reader) (*FileMap, error) 
 	})
 }
 
-// ImportTarballBytes hashes data, stores it, and returns the file map plus integrity.
-func (s *Storage) ImportTarballBytes(tarballURL string, data []byte) (*FileMap, manifest.Integrity, error) {
-	integrity := IntegrityOf(data)
-	d := manifest.Dist{Tarball: tarballURL, Integrity: integrity}
-	fm, err := s.ImportTarball(d, bytes.NewReader(data))
+// IngestTarball extracts a tarball whose integrity is not known yet.
+func (s *Storage) IngestTarball(tarballURL string, r io.Reader) (*FileMap, manifest.Integrity, error) {
+	h := sha512.New()
+	pm, err := s.extractFiles(io.TeeReader(r, h))
 	if err != nil {
+		return nil, "", fmt.Errorf("extract tarball %s: %w", tarballURL, err)
+	}
+
+	integrity := manifest.Integrity("sha512-" + base64.StdEncoding.EncodeToString(h.Sum(nil)))
+	fm := newFileMap(pm, manifest.Dist{Tarball: tarballURL, Integrity: integrity})
+	if err := s.writeIndex(integrity, fm); err != nil {
 		return nil, "", err
 	}
 	return fm, integrity, nil
@@ -118,81 +131,49 @@ func (s *Storage) loadCachedFileMap(integrity manifest.Integrity) (*FileMap, boo
 }
 
 func (s *Storage) extractAndIndex(d manifest.Dist, body io.Reader) (*FileMap, error) {
-	ihex, err := d.Integrity.Hex()
+	tmpDir, err := s.ensureTempDir()
 	if err != nil {
-		return nil, fmt.Errorf("decode integrity %s: %w", d.Integrity, err)
-	}
-	indexFilePath := s.getIndexPath(ihex)
-
-	tmpDir := s.getTempPath()
-	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create temp dir %s: %w", tmpDir, err)
+		return nil, err
 	}
 
 	pm := new(PathMap[File])
-	if err := verifiedReadTar(d.Integrity, body, func(tarHeader *tar.Header, tarReader *tar.Reader) error {
-		name := tarHeader.Name
-		if tarHeader.Typeflag != tar.TypeReg {
-			return skip
-		}
-		tmpFile, err := os.CreateTemp(tmpDir, "tmp-*")
-		if err != nil {
-			return fmt.Errorf("create temp file in %s: %w", tmpDir, err)
-		}
-
-		tmpName := tmpFile.Name()
-		renameDone := false
-		closetmpDone := false
-		defer func() {
-			if !closetmpDone {
-				_ = tmpFile.Close()
-			}
-			if !renameDone {
-				_ = os.Remove(tmpName)
-			}
-		}()
-
-		fh := sha512.New()
-		if _, err := io.Copy(io.MultiWriter(tmpFile, fh), tarReader); err != nil {
-			return fmt.Errorf("extract file %s: %w", name, err)
-		}
-		hashsum := fh.Sum(nil)
-		hashsumhex := hex.EncodeToString(hashsum)
-		hashbase64 := base64.StdEncoding.EncodeToString(hashsum)
-		pm.Set(name, File{
-			Size:      tarHeader.Size,
-			Mode:      tarHeader.Mode,
-			Integrity: manifest.Integrity("sha512-" + hashbase64),
-		})
-
-		if err := syncAndClose(tmpFile); err != nil {
-			return fmt.Errorf("flush %s: %w", name, err)
-		}
-		closetmpDone = true
-
-		chunkFilePath := s.getChunkPath(hashsumhex)
-		if err := os.MkdirAll(filepath.Dir(chunkFilePath), 0o755); err != nil {
-			return fmt.Errorf("create chunk dir for %s: %w", name, err)
-		}
-		// Content-addressed: concurrent packages often share files (e.g. LICENSE).
-		// On Windows rename fails with "Access is denied" when dst already exists.
-		if err := osutil.MoveFileIfAbsent(tmpName, chunkFilePath); err != nil {
-			return fmt.Errorf("store %s: %w", name, err)
-		}
-		renameDone = true
-		return nil
-	}); err != nil {
+	if err := verifiedReadTar(d.Integrity, body, s.newEntryWriter(pm, tmpDir)); err != nil {
 		return nil, fmt.Errorf("extract tarball %s: %w", d.Tarball, err)
 	}
 
 	fm := newFileMap(pm, d)
-	if err := os.MkdirAll(filepath.Dir(indexFilePath), 0o755); err != nil {
-		return nil, fmt.Errorf("create index dir for %s: %w", d.Integrity, err)
-	}
-	if err := writeFileMap(indexFilePath, fm); err != nil {
-		return nil, fmt.Errorf("write index %s: %w", indexFilePath, err)
+	if err := s.writeIndex(d.Integrity, fm); err != nil {
+		return nil, err
 	}
 	return fm, nil
+}
+
+func (s *Storage) extractFiles(body io.Reader) (*PathMap[File], error) {
+	tmpDir, err := s.ensureTempDir()
+	if err != nil {
+		return nil, err
+	}
+
+	pm := new(PathMap[File])
+	if err := readTar(body, s.newEntryWriter(pm, tmpDir)); err != nil {
+		return nil, err
+	}
+	return pm, nil
+}
+
+func (s *Storage) writeIndex(integrity manifest.Integrity, fm *FileMap) error {
+	ihex, err := integrity.Hex()
+	if err != nil {
+		return fmt.Errorf("decode integrity %s: %w", integrity, err)
+	}
+	indexFilePath := s.getIndexPath(ihex)
+	if err := os.MkdirAll(filepath.Dir(indexFilePath), 0o755); err != nil {
+		return fmt.Errorf("create index dir for %s: %w", integrity, err)
+	}
+	if err := writeFileMap(indexFilePath, fm); err != nil {
+		return fmt.Errorf("write index %s: %w", indexFilePath, err)
+	}
+	return nil
 }
 
 // RealPath returns where the content identified by an integrity is stored.
@@ -216,4 +197,72 @@ func (s *Storage) LoadFileMap(i manifest.Integrity) (*FileMap, error) {
 		return nil, fmt.Errorf("read file map %s: %w", filePath, err)
 	}
 	return fm, nil
+}
+
+// ensureTempDir creates the staging directory used while extracting a tarball.
+func (s *Storage) ensureTempDir() (string, error) {
+	dir := s.getTempPath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create temp dir %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// copyBufferSize is the buffer shared by every entry of a tarball, so io.CopyBuffer does not allocate one per file.
+const copyBufferSize = 32 << 10
+
+// newEntryWriter returns the tar entry handler that stores each file as a content-addressed chunk and records it in the file map.
+func (s *Storage) newEntryWriter(pm *PathMap[File], tmpDir string) func(*tar.Header, *tar.Reader) error {
+	buf := make([]byte, copyBufferSize)
+	return func(tarHeader *tar.Header, tarReader *tar.Reader) error {
+		if tarHeader.Typeflag != tar.TypeReg {
+			return skip
+		}
+
+		name := tarHeader.Name
+		tmpFile, err := os.CreateTemp(tmpDir, "tmp-*")
+		if err != nil {
+			return fmt.Errorf("create temp file in %s: %w", tmpDir, err)
+		}
+
+		tmpName := tmpFile.Name()
+		renameDone := false
+		closeDone := false
+		defer func() {
+			if !closeDone {
+				_ = tmpFile.Close()
+			}
+			if !renameDone {
+				_ = os.Remove(tmpName)
+			}
+		}()
+
+		fh := sha512.New()
+		if _, err := io.CopyBuffer(io.MultiWriter(tmpFile, fh), tarReader, buf); err != nil {
+			return fmt.Errorf("extract file %s: %w", name, err)
+		}
+		hashsum := fh.Sum(nil)
+		pm.Set(name, File{
+			Size:      tarHeader.Size,
+			Mode:      tarHeader.Mode,
+			Integrity: manifest.Integrity("sha512-" + base64.StdEncoding.EncodeToString(hashsum)),
+		})
+
+		// No fsync: chunks are immutable and only appear through an atomic rename, so a crash leaves at most an unreferenced temp file.
+		if err := tmpFile.Close(); err != nil {
+			return fmt.Errorf("close %s: %w", name, err)
+		}
+		closeDone = true
+
+		chunkFilePath := s.getChunkPath(hex.EncodeToString(hashsum))
+		if err := os.MkdirAll(filepath.Dir(chunkFilePath), 0o755); err != nil {
+			return fmt.Errorf("create chunk dir for %s: %w", name, err)
+		}
+		// Content-addressed: identical files (e.g. LICENSE) are often stored already, and Windows fails renaming onto an existing path.
+		if err := osutil.MoveFileIfAbsent(tmpName, chunkFilePath); err != nil {
+			return fmt.Errorf("store %s: %w", name, err)
+		}
+		renameDone = true
+		return nil
+	}
 }
