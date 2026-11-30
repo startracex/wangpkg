@@ -250,6 +250,7 @@ func RunInstall(cwd string, opts InstallOptions) error {
 		Locked:         opts.Locked,
 		Latest:         opts.Latest,
 		PackageAliases: packageAliases,
+		Previous:       baseLockfile,
 	}
 
 	if _, err := installer.InstallWorkspace(nodes); err != nil {
@@ -275,17 +276,14 @@ func prepareUpdate(cwd string, ws *workspace.Workspace, pkgs []*workspace.Packag
 	packageAliases := make(map[*workspace.Package][]string)
 	updateAliases := make(map[string]struct{})
 
-	selected := pkgs
-	if len(opts.Args) > 0 {
-		selected = filters.Filter(filters.Options{
-			Workspace:     ws,
-			Filters:       opts.Filters,
-			Recursive:     opts.Recursive,
-			WorkspaceRoot: opts.WorkspaceRoot,
-			Dir:           cwd,
-			Nearby:        true,
-		})
-	}
+	selected := filters.Filter(filters.Options{
+		Workspace:     ws,
+		Filters:       opts.Filters,
+		Recursive:     opts.Recursive,
+		WorkspaceRoot: opts.WorkspaceRoot,
+		Dir:           cwd,
+		Nearby:        len(opts.Args) > 0 || len(opts.Filters) > 0,
+	})
 
 	specifiers, err := errSliceMap(opts.Args, specifier.Parse)
 	if err != nil {

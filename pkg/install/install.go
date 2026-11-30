@@ -31,6 +31,8 @@ func storeName(name, version string) string {
 	return strings.ReplaceAll(name, "/", "+") + "@" + version
 }
 
+const packageJSONName = "package.json"
+
 type InstallResult struct {
 	ResolvedNode *resolve.ResolvedNode
 	DistPath     string
@@ -59,8 +61,8 @@ type Installer struct {
 	Workspace      *workspace.Workspace
 	Locked         bool
 	Latest         bool
-
-	materialized concurrent.Map[string, *materializeState]
+	Previous       *lockfile.Lockfile
+	materialized   concurrent.Map[string, *materializeState]
 }
 
 // InstallWorkspace installs the resolved nodes of every workspace package.
@@ -129,7 +131,10 @@ func (i *Installer) copyFileMap(distPath string, fm *storage.FileMap) error {
 	}
 
 	dirs := make(map[string]struct{}, 8)
-	for name, file := range fm.Files {
+	copyOne := func(name string, file storage.File) error {
+		if !filepath.IsLocal(name) {
+			return fmt.Errorf("unsafe file path %q in %s", name, distPath)
+		}
 		dst := filepath.Join(distPath, name)
 		dir := filepath.Dir(dst)
 		if _, ok := dirs[dir]; !ok {
@@ -144,6 +149,22 @@ func (i *Installer) copyFileMap(distPath string, fm *storage.FileMap) error {
 		}
 		if err := osutil.CopyFileIfAbsent(src, dst); err != nil {
 			return fmt.Errorf("materialize %s: %w", name, err)
+		}
+		return nil
+	}
+
+	manifest, hasManifest := fm.Files[packageJSONName]
+	for name, file := range fm.Files {
+		if name == packageJSONName {
+			continue
+		}
+		if err := copyOne(name, file); err != nil {
+			return err
+		}
+	}
+	if hasManifest {
+		if err := copyOne(packageJSONName, manifest); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -207,11 +228,30 @@ func (i *Installer) pruneLinks(results map[*workspace.Package]map[string]*Instal
 	eg := &concurrent.ErrGroup{Weighted: i.Weighted}
 	for pkg, irs := range results {
 		desired := topLevelAliases(pkg.Dir, irs)
+		managed := i.managedAliases(pkg)
 		eg.Delay(func() error {
-			return pruneNodeModules(filepath.Join(pkg.Dir, constants.ModulesDirName), desired)
+			return pruneNodeModules(filepath.Join(pkg.Dir, constants.ModulesDirName), desired, managed)
 		})
 	}
 	return eg.Wait()
+}
+
+// managedAliases returns the aliases wangpkg installed for pkg. Entries outside this set belong to another tool and must survive the prune.
+func (i *Installer) managedAliases(pkg *workspace.Package) map[string]struct{} {
+	managed := make(map[string]struct{})
+	for _, lf := range []*lockfile.Lockfile{i.Previous, i.Lockfile} {
+		if lf == nil {
+			continue
+		}
+		lp, ok := lf.Workspaces.Get(pkg.Rel)
+		if !ok {
+			continue
+		}
+		for alias := range lp.Resolutions.Iterator() {
+			managed[alias] = struct{}{}
+		}
+	}
+	return managed
 }
 
 func topLevelAliases(pkgDir string, irs map[string]*InstallResult) map[string]struct{} {
@@ -247,7 +287,8 @@ func isTopLevelAlias(rel string) bool {
 	return !strings.Contains(rel, "/")
 }
 
-func pruneNodeModules(nmDir string, desired map[string]struct{}) error {
+// pruneNodeModules removes stale entries below nmDir that wangpkg installed but the current result no longer needs.
+func pruneNodeModules(nmDir string, desired, managed map[string]struct{}) error {
 	entries, err := os.ReadDir(nmDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -274,6 +315,9 @@ func pruneNodeModules(nmDir string, desired map[string]struct{}) error {
 				if _, ok := desired[alias]; ok {
 					continue
 				}
+				if _, ok := managed[alias]; !ok {
+					continue
+				}
 				if err := removeModuleEntry(filepath.Join(path, se.Name())); err != nil {
 					return fmt.Errorf("remove stale %s: %w", alias, err)
 				}
@@ -284,6 +328,9 @@ func pruneNodeModules(nmDir string, desired map[string]struct{}) error {
 			continue
 		}
 		if _, ok := desired[name]; ok {
+			continue
+		}
+		if _, ok := managed[name]; !ok {
 			continue
 		}
 		if err := removeModuleEntry(path); err != nil {
@@ -313,7 +360,7 @@ func (i *Installer) installNodes(pkg *workspace.Package, nodes map[string]*resol
 	// Track which packages have already been installed to avoid duplicate work.
 	installed := concurrent.NewMap[string, *InstallResult](len(nodes))
 	for alias, node := range nodes {
-		ir, err := i.installResolvedNode(node, pkg, 0, installed)
+		ir, err := i.installResolvedNode(node, pkg, installed)
 		if err != nil {
 			return nil, annotate(alias, err)
 		}
@@ -333,7 +380,7 @@ func (i *Installer) installNodes(pkg *workspace.Package, nodes map[string]*resol
 	return installed.Map(), nil
 }
 
-func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspace.Package, depth int, installed *concurrent.Map[string, *InstallResult]) (*InstallResult, error) {
+func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspace.Package, installed *concurrent.Map[string, *InstallResult]) (*InstallResult, error) {
 	key := node.Specifier.String()
 
 	if ir, ok := installed.Get(key); ok {
@@ -359,7 +406,7 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 	// Install and link peer dependencies into this package's node_modules
 	for peerName, peerNode := range node.Dependencies {
 		if peerNode.Resolution.Mode&deps.ModePeer != 0 {
-			peerIR, err := i.installResolvedNode(peerNode, pkg, depth, installed)
+			peerIR, err := i.installResolvedNode(peerNode, pkg, installed)
 			if err != nil {
 				if peerNode.Resolution.Mode&deps.ModeOptional != 0 {
 					continue
@@ -406,7 +453,7 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 			continue // already handled above
 		}
 		eg.Delay(func() error {
-			depIR, err := i.installResolvedNode(depNode, pkg, depth+1, installed)
+			depIR, err := i.installResolvedNode(depNode, pkg, installed)
 			if err != nil {
 				return err
 			}
@@ -450,8 +497,8 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 		if !shouldStore {
 			return distPath, nil, nil
 		}
-		if info, err := os.Stat(distPath); err == nil && info.IsDir() {
-			// Package already materialized; skip filemap load/copy.
+		if _, err := os.Stat(filepath.Join(distPath, packageJSONName)); err == nil {
+			// The manifest is materialized last, so its presence means the package is complete.
 			return distPath, nil, nil
 		}
 		if err := i.materializeFetched(node, distPath); err != nil {
@@ -616,9 +663,6 @@ func (i *Installer) Save() error {
 	if i.Locked {
 		return nil
 	}
-	if err := lockfile.WriteLockfile(filepath.Join(i.Workspace.Root().Dir, lockfile.LockfileName), i.Lockfile); err != nil {
-		return fmt.Errorf("write lockfile: %w", err)
-	}
 	for pkg := range i.PackageAliases {
 		filePath := pkg.Manifest.FilePath
 		content, err := fmtutil.FormatJSON(filePath, pkg.Manifest)
@@ -626,9 +670,12 @@ func (i *Installer) Save() error {
 			return fmt.Errorf("format manifest %s: %w", filePath, err)
 		}
 
-		if err := os.WriteFile(filePath, content, 0o644); err != nil {
+		if err := osutil.WriteFileIfNotEqual(filePath, content, 0o644); err != nil {
 			return fmt.Errorf("write manifest %s: %w", filePath, err)
 		}
+	}
+	if err := lockfile.WriteLockfile(filepath.Join(i.Workspace.Root().Dir, lockfile.LockfileName), i.Lockfile); err != nil {
+		return fmt.Errorf("write lockfile: %w", err)
 	}
 	return nil
 }

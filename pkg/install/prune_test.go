@@ -38,11 +38,22 @@ func TestPruneNodeModulesRemovesStale(t *testing.T) {
 		"keep":        {},
 		"@scope/keep": {},
 	}
-	if err := pruneNodeModules(nm, desired); err != nil {
+	managed := map[string]struct{}{
+		"keep":         {},
+		"stale":        {},
+		"linked-stale": {},
+		"@scope/keep":  {},
+		"@scope/stale": {},
+	}
+	manual := filepath.Join(nm, "manual-added")
+	if err := os.MkdirAll(manual, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneNodeModules(nm, desired, managed); err != nil {
 		t.Fatal(err)
 	}
 
-	mustExist := []string{keep, scopedKeep, store, bin}
+	mustExist := []string{keep, scopedKeep, store, bin, manual}
 	for _, p := range mustExist {
 		if _, err := os.Lstat(p); err != nil {
 			t.Fatalf("expected %s to remain: %v", p, err)
@@ -67,7 +78,7 @@ func TestPruneNodeModulesRemovesEmptyScope(t *testing.T) {
 	if err := os.MkdirAll(scoped, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneNodeModules(nm, nil); err != nil {
+	if err := pruneNodeModules(nm, nil, map[string]struct{}{"@only/gone": {}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(nm, "@only")); !os.IsNotExist(err) {
