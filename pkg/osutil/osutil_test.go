@@ -144,6 +144,18 @@ func TestWriteFileIfNotEqual(t *testing.T) {
 	})
 }
 
+func TestIsCrossDevice(t *testing.T) {
+	t.Parallel()
+	cross := &os.LinkError{Op: "rename", Old: "a", New: "b", Err: errNotSameDevice}
+	if !isCrossDevice(cross) {
+		t.Error("isCrossDevice should recognise the platform cross-device error")
+	}
+	other := &os.LinkError{Op: "rename", Old: "a", New: "b", Err: fs.ErrNotExist}
+	if isCrossDevice(other) {
+		t.Error("isCrossDevice must not match an unrelated rename error")
+	}
+}
+
 func TestWriteFileIfNotExist(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.txt")

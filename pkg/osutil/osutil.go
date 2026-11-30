@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
-	"syscall"
 
 	junction "github.com/nyaosorg/go-windows-junction"
 )
@@ -66,10 +65,14 @@ func CopyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = dstFile.Close() }()
 
-	_, err = io.Copy(dstFile, srcFile)
-	return err
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
+		return err
+	}
+	// Close explicitly: a deferred Close would swallow a flush error and report success
+	// for a file that was never fully written.
+	return dstFile.Close()
 }
 
 func CopyFileIfAbsent(src, dst string) error {
@@ -79,12 +82,16 @@ func CopyFileIfAbsent(src, dst string) error {
 	return CopyFile(src, dst)
 }
 
+func isCrossDevice(err error) bool {
+	return errors.Is(err, errNotSameDevice)
+}
+
 func MoveFile(src, dst string) error {
 	err := os.Rename(src, dst)
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, syscall.EXDEV) {
+	if !isCrossDevice(err) {
 		return err
 	}
 	if err := CopyFile(src, dst); err != nil {
@@ -102,7 +109,7 @@ func MoveFileIfAbsent(src, dst string) error {
 		_ = os.Remove(src)
 		return nil
 	}
-	if !errors.Is(err, syscall.EXDEV) {
+	if !isCrossDevice(err) {
 		return err
 	}
 	if copyErr := CopyFile(src, dst); copyErr != nil {
