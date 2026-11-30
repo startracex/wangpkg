@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/startracex/wangpkg/pkg/auth"
-	"github.com/startracex/wangpkg/pkg/constants"
 	"github.com/startracex/wangpkg/pkg/deps"
 	"github.com/startracex/wangpkg/pkg/execute"
 	"github.com/startracex/wangpkg/pkg/install"
@@ -72,12 +71,11 @@ func runDlx(cwd string, regSpec *specifier.RegistrySpecifier, args []string) err
 	if err != nil {
 		return err
 	}
-
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	if dlxID == "" {
+		return fmt.Errorf("offline install of %s requires a dist integrity, but the registry returned none", regSpec.String())
 	}
-	dlxDir := filepath.Join(homeDir, constants.UserConfigDirName, "store/dlx")
+
+	dlxDir := filepath.Join(sd, "dlx")
 	hasID, err := cleanDlxDir(dlxDir, dlxID)
 	if err != nil {
 		return err
