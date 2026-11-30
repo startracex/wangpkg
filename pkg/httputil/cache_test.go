@@ -110,6 +110,41 @@ func TestBodyCacheTTL(t *testing.T) {
 	}
 }
 
+func TestCacheGetStaleMarksAge(t *testing.T) {
+	o := &testOrigin{serve: func(n int, _ *http.Request) (int, string, string) {
+		return http.StatusOK, fmt.Sprintf("body-%d", n), ""
+	}}
+	srv := newServer(t, o)
+	tr := &http.Transport{}
+	c := NewCache(t.TempDir(), 10*time.Millisecond, false)
+
+	resp, err := c.Get(newRequest(t, srv.URL), tr)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got := readBody(t, resp); got != "body-1" {
+		t.Fatalf("body = %q, want body-1", got)
+	}
+
+	time.Sleep(1200 * time.Millisecond)
+	stale, ok := c.GetStale(newRequest(t, srv.URL))
+	if !ok {
+		t.Fatal("GetStale missed an existing entry")
+	}
+	if got := readBody(t, stale); got != "body-1" {
+		t.Fatalf("stale body = %q, want body-1", got)
+	}
+	if age := stale.Header.Get("Age"); age != "1" {
+		t.Errorf("Age = %q, want 1 (an expired entry must report its age)", age)
+	}
+	if w := stale.Header.Get("Warning"); w != `110 - "Response is stale"` {
+		t.Errorf("Warning = %q, want the stale marker", w)
+	}
+	if h := o.getHits(); h != 1 {
+		t.Errorf("hits = %d, want 1 (stale reads must not hit the origin)", h)
+	}
+}
+
 func TestBodyCacheCachesFullResponse(t *testing.T) {
 	o := &testOrigin{serve: func(n int, _ *http.Request) (int, string, string) {
 		return http.StatusOK, "hello", "etag-x"

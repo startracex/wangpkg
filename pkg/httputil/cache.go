@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,8 +48,28 @@ func NewCache(dir string, ttl time.Duration, forceTTL bool) *Cache {
 		dir:        dir,
 		ttl:        ttl,
 		forceTTL:   forceTTL,
-		ensureInit: sync.OnceValue(func() error { return os.MkdirAll(dir, 0o755) }),
+		ensureInit: sync.OnceValue(func() error { return initCacheDir(dir, ttl) }),
 	}
+}
+
+// initCacheDir creates the cache directory and drops entries that can never be fresh again.
+func initCacheDir(dir string, ttl time.Duration) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return os.MkdirAll(dir, 0o755)
+		}
+		return err
+	}
+	deadline := time.Now().Add(-ttl)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(deadline) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+	}
+	return nil
 }
 
 // Transport wraps tr with this persistent GET cache.
@@ -117,7 +138,34 @@ func (c *Cache) Get(req *http.Request, tr http.RoundTripper) (*http.Response, er
 	if err != nil {
 		return nil, err
 	}
-	return buildResponse(f, req, 0)
+	return buildResponse(f, req, 0, false)
+}
+
+// GetStale returns a cached response for req regardless of its age,
+// for offline mode where an expired entry is still better than none;
+// the copy is marked stale and carries an Age header.
+func (c *Cache) GetStale(req *http.Request) (*http.Response, bool) {
+	if req.Method != http.MethodGet {
+		return nil, false
+	}
+	hash, err := hashRequest(req)
+	if err != nil {
+		return nil, false
+	}
+	f, err := os.Open(filepath.Join(c.dir, hash))
+	if err != nil {
+		return nil, false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	resp, err := buildResponse(f, req, time.Since(info.ModTime()), true)
+	if err != nil {
+		return nil, false
+	}
+	return resp, true
 }
 
 func (c *Cache) readFresh(path string, req *http.Request) (*http.Response, bool) {
@@ -132,7 +180,7 @@ func (c *Cache) readFresh(path string, req *http.Request) (*http.Response, bool)
 	if err != nil {
 		return nil, false
 	}
-	resp, err := buildResponse(f, req, 0)
+	resp, err := buildResponse(f, req, time.Since(info.ModTime()), false)
 	if err != nil {
 		return nil, false
 	}
@@ -226,7 +274,7 @@ func hashRequest(req *http.Request) (string, error) {
 	return hex.EncodeToString(h[:]), nil
 }
 
-func buildResponse(f *os.File, req *http.Request, age time.Duration) (*http.Response, error) {
+func buildResponse(f *os.File, req *http.Request, age time.Duration, stale bool) (*http.Response, error) {
 	resp, err := http.ReadResponse(bufio.NewReader(f), req)
 	if err != nil {
 		_ = f.Close()
@@ -234,6 +282,8 @@ func buildResponse(f *os.File, req *http.Request, age time.Duration) (*http.Resp
 	}
 	if age > 0 {
 		resp.Header.Set("Age", strconv.FormatInt(int64(age.Seconds()), 10))
+	}
+	if stale {
 		resp.Header.Set("Warning", `110 - "Response is stale"`)
 	}
 	resp.Body = &dualCloseReader{readCloser: resp.Body, closer: f}
