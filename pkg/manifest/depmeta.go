@@ -129,6 +129,9 @@ func (m *Manifest) DeleteDependency(alias string) bool {
 }
 
 func (m *Manifest) DependenciesMeta(mode deps.Mode) map[string]DependencyMeta {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
 	result := make(map[string]DependencyMeta)
 	for depMode := range mode.Iterator() {
 		for alias, version := range *m.DependenciesMapPtr(depMode) {
