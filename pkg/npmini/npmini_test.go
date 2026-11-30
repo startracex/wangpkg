@@ -93,6 +93,83 @@ func TestOutput(t *testing.T) {
 	}
 }
 
+func TestQuotedValuesAreUnquoted(t *testing.T) {
+	ni, err := Load(strings.NewReader("registry=\"https://registry.npmjs.org/\"\n_authToken=\"secret\"\ncafile[]=\"a.pem\"\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if val, _ := ni.Get("registry"); val != "https://registry.npmjs.org/" {
+		t.Errorf("registry = %q, want the unquoted value", val)
+	}
+	if val := ni.GetArray("cafile"); !reflect.DeepEqual(val, []string{"a.pem"}) {
+		t.Errorf("cafile = %v, want [a.pem]", val)
+	}
+	// Setting the same value again must not report a change.
+	if ni.Set("registry", "https://registry.npmjs.org/") {
+		t.Error("Set reported a change for an unchanged quoted value")
+	}
+}
+
+func TestRedactedMasksCredentials(t *testing.T) {
+	ni := New()
+	ni.Set("registry", "https://registry.npmjs.org/")
+	ni.Set("//registry.npmjs.org/:_authToken", "ns-token")
+	ni.Set("//registry.npmjs.org/:_password", "ns-password")
+	// Legacy root-level credentials must be masked as well.
+	ni.Set("_authToken", "root-token")
+	ni.Set("_auth", "root-auth")
+	ni.Set("_password", "root-password")
+	ni.Set("//registry.npmjs.org/:username", "alice")
+	ni.Set("always-auth", "true")
+
+	out := ni.Redacted()
+	for _, secret := range []string{"ns-token", "ns-password", "root-token", "root-auth", "root-password"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("Redacted leaked %q:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "https://registry.npmjs.org/") || !strings.Contains(out, "alice") {
+		t.Fatalf("Redacted dropped a public value:\n%s", out)
+	}
+	if val, _ := ni.Get("_authToken"); val != "root-token" {
+		t.Errorf("Redacted mutated the original value: %q", val)
+	}
+}
+
+func TestIsSecretKey(t *testing.T) {
+	tests := map[string]bool{
+		"//registry.npmjs.org/:_authToken": true,
+		"//registry.npmjs.org/:_auth":      true,
+		"//registry.npmjs.org/:_password":  true,
+		"_authToken":                       true,
+		"_auth":                            true,
+		"_password":                        true,
+		"_AUTHTOKEN":                       true,
+		"_Authtoken":                       true,
+		"registry":                         false,
+		"always-auth":                      false,
+		"//registry.npmjs.org/:username":   false,
+		"//registry.npmjs.org/:certfile":   false,
+		"my_auth_setting":                  false,
+		"//registry.npmjs.org/:_authExtra": false,
+	}
+	for key, want := range tests {
+		if got := IsSecretKey(key); got != want {
+			t.Errorf("IsSecretKey(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
+
+func TestCloneKeepsShadowedKeys(t *testing.T) {
+	ni, err := Load(strings.NewReader("cafile[]=a.pem\ncafile[]=b.pem\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := ni.Clone().GetArray("cafile"); !reflect.DeepEqual(got, []string{"a.pem", "b.pem"}) {
+		t.Fatalf("Clone cafile = %v, want [a.pem b.pem]", got)
+	}
+}
+
 func TestMerge(t *testing.T) {
 	rc1 := New()
 	rc1.Set("save", "true")

@@ -114,7 +114,7 @@ func RunConfigList(cwd string, opts ConfigOption) error {
 	if err != nil {
 		return err
 	}
-	fmt.Print(ni.String())
+	fmt.Print(ni.Redacted())
 	return nil
 }
 
@@ -148,7 +148,7 @@ func RunConfigDelete(cwd string, opts ConfigOption) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, ni.Bytes(), 0o644)
+	return os.WriteFile(path, ni.Bytes(), 0o600)
 }
 
 func RunConfigSet(cwd string, opts ConfigOption) error {
@@ -166,5 +166,5 @@ func RunConfigSet(cwd string, opts ConfigOption) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, ni.Bytes(), 0o644)
+	return os.WriteFile(path, ni.Bytes(), 0o600)
 }

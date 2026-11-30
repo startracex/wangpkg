@@ -56,7 +56,17 @@ func (n *NpmINI) Get(name string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return os.ExpandEnv(key.String()), true
+	return os.ExpandEnv(unquote(key.String())), true
+}
+
+// unquote strips the quotes kept by ini.LoadOptions.PreserveSurroundedQuote.
+func unquote(value string) string {
+	if len(value) >= 2 {
+		if quote := value[0]; (quote == '"' || quote == '\'') && value[len(value)-1] == quote {
+			return value[1 : len(value)-1]
+		}
+	}
+	return value
 }
 
 func (n *NpmINI) GetArray(name string) []string {
@@ -65,7 +75,7 @@ func (n *NpmINI) GetArray(name string) []string {
 		vals := key.ValueWithShadows()
 		var out []string
 		for _, v := range vals {
-			out = append(out, os.ExpandEnv(v))
+			out = append(out, os.ExpandEnv(unquote(v)))
 		}
 		return out
 	}
@@ -75,7 +85,7 @@ func (n *NpmINI) GetArray(name string) []string {
 func (n *NpmINI) Set(name, value string) bool {
 	key, ok := n.getKey(name)
 	if ok {
-		if key.String() == value {
+		if unquote(key.String()) == value {
 			return false
 		}
 		key.SetValue(value)
@@ -121,6 +131,31 @@ func (n *NpmINI) String() string {
 	return b.String()
 }
 
+// IsSecretKey reports whether a .npmrc key holds a credential.
+func IsSecretKey(name string) bool {
+	colon := strings.LastIndex(name, ":")
+	if colon != -1 {
+		name = name[colon+1:]
+	}
+	switch strings.ToLower(name) {
+	case "_auth", "_authtoken", "_password":
+		return true
+	default:
+		return false
+	}
+}
+
+// Redacted returns the INI content with credential values masked, for safe display.
+func (n *NpmINI) Redacted() string {
+	clone := n.Clone()
+	for _, key := range clone.rootSection().Keys() {
+		if IsSecretKey(key.Name()) {
+			key.SetValue("***")
+		}
+	}
+	return clone.String()
+}
+
 func (n *NpmINI) Merge(m ...*NpmINI) {
 	sec := n.rootSection()
 	for _, f := range m {
@@ -137,14 +172,23 @@ func (n *NpmINI) Clone() *NpmINI {
 }
 
 func cloneFile(f *ini.File) *ini.File {
-	dst := ini.Empty()
+	// Keep the same load options so shadowed (repeated) keys and quoting survive the copy.
+	dst := ini.Empty(newOptions())
 	for _, secName := range f.SectionStrings() {
 		srcSec := f.Section(secName)
 		dstSec, _ := dst.NewSection(secName)
 		dstSec.Comment = srcSec.Comment
 		for _, k := range srcSec.Keys() {
-			newKey, _ := dstSec.NewKey(k.Name(), k.Value())
-			newKey.Comment = k.Comment
+			// Shadowed keys ("key[]=a", "key[]=b") share one *Key; every shadow must be copied.
+			for i, v := range k.ValueWithShadows() {
+				newKey, err := dstSec.NewKey(k.Name(), v)
+				if err != nil {
+					continue
+				}
+				if i == 0 {
+					newKey.Comment = k.Comment
+				}
+			}
 		}
 	}
 	return dst
