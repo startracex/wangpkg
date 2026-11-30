@@ -10,9 +10,15 @@ import (
 )
 
 // Apply writes the planned versions and dependency ranges to the package manifests.
-// It returns the paths that were written.
+// Every manifest is formatted first, so a formatting error leaves the tree untouched.
+// It returns the paths of the manifests the plan covers.
 func (p *Plan) Apply() ([]string, error) {
-	paths := make([]string, 0, len(p.Changes))
+	type pendingWrite struct {
+		path    string
+		content []byte
+	}
+
+	writes := make([]pendingWrite, 0, len(p.Changes))
 	for _, c := range p.Changes {
 		if c.VersionChanged() {
 			if err := c.SetManifestVersion(); err != nil {
@@ -27,10 +33,15 @@ func (p *Plan) Apply() ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("format %s: %w", filePath, err)
 		}
-		if err := osutil.WriteFileIfNotEqual(filePath, content, 0o644); err != nil {
-			return nil, fmt.Errorf("write %s: %w", filePath, err)
+		writes = append(writes, pendingWrite{path: filePath, content: content})
+	}
+
+	paths := make([]string, 0, len(writes))
+	for _, w := range writes {
+		if err := osutil.WriteFileIfNotEqual(w.path, w.content, 0o644); err != nil {
+			return nil, fmt.Errorf("write %s: %w", w.path, err)
 		}
-		paths = append(paths, filePath)
+		paths = append(paths, w.path)
 	}
 	return paths, nil
 }
