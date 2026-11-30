@@ -291,8 +291,10 @@ func buildResponse(f *os.File, req *http.Request, age time.Duration, stale bool)
 }
 
 func writeRequest(req *http.Request, w io.Writer) error {
-	if _, err := fmt.Fprintf(w, "%s %s %s\r\n",
+	if _, err := fmt.Fprintf(w, "%s %s://%s%s %s\r\n",
 		req.Method,
+		req.URL.Scheme,
+		req.URL.Host,
 		req.URL.RequestURI(),
 		req.Proto,
 	); err != nil {
