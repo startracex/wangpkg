@@ -8,6 +8,35 @@ import (
 	"github.com/startracex/wangpkg/pkg/workspace"
 )
 
+func TestClonedLockfileIsIndependent(t *testing.T) {
+	t.Parallel()
+
+	original := New(nil)
+	pkg := &Package{Integrity: "sha512-ORIGINAL"}
+	pkg.Resolutions.Set("dep", Resolution{Resolved: "npm:dep@1.0.0"})
+	original.Packages.Set("npm:foo@1.0.0", pkg)
+	original.Workspaces.Set(".", &Package{})
+
+	clone := original.Clone()
+	clonedPkg, ok := clone.Packages.Get("npm:foo@1.0.0")
+	if !ok {
+		t.Fatal("clone is missing the package entry")
+	}
+	clonedPkg.Integrity = "sha512-CLONE"
+	clonedPkg.Resolutions.Set("dep", Resolution{Resolved: "npm:dep@2.0.0"})
+	clonedPkg.Resolutions.Set("extra", Resolution{Resolved: "npm:extra@1.0.0"})
+
+	if pkg.Integrity != "sha512-ORIGINAL" {
+		t.Errorf("clone mutated the original integrity: %q", pkg.Integrity)
+	}
+	if got, _ := pkg.Resolutions.Get("dep"); got.Resolved != "npm:dep@1.0.0" {
+		t.Errorf("clone shared the resolutions map: %+v", got)
+	}
+	if _, ok := pkg.Resolutions.Get("extra"); ok {
+		t.Error("clone leaked a resolution into the original package")
+	}
+}
+
 func TestBindWorkspaceOnlyResolutions(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

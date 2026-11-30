@@ -3,8 +3,10 @@ package lockfile
 import (
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"github.com/startracex/wangpkg/pkg/constants"
@@ -39,6 +41,25 @@ func NewPackage(m *manifest.Manifest) *Package {
 		OS:        m.OS,
 		Libc:      m.Libc,
 	}
+}
+
+// Clone returns a deep copy of the package entry.
+func (p *Package) Clone() *Package {
+	if p == nil {
+		return nil
+	}
+	clone := &Package{
+		Integrity: p.Integrity,
+		Bin:       maps.Clone(p.Bin),
+		Engines:   maps.Clone(p.Engines),
+		OS:        slices.Clone(p.OS),
+		CPU:       slices.Clone(p.CPU),
+		Libc:      slices.Clone(p.Libc),
+	}
+	for alias, resolution := range p.Resolutions.Iterator() {
+		clone.Resolutions.Set(alias, resolution)
+	}
+	return clone
 }
 
 type Lockfile struct {
@@ -126,11 +147,14 @@ func (l *Lockfile) Prune(keys []string, preserve map[string]struct{}) bool {
 }
 
 func (l *Lockfile) Clone() *Lockfile {
-	return &Lockfile{
-		LockfileVersion: l.LockfileVersion,
-		Workspaces:      *l.Workspaces.Clone(),
-		Packages:        *l.Packages.Clone(),
+	clone := &Lockfile{LockfileVersion: l.LockfileVersion}
+	for key, pkg := range l.Workspaces.Iterator() {
+		clone.Workspaces.Set(key, pkg.Clone())
 	}
+	for key, pkg := range l.Packages.Iterator() {
+		clone.Packages.Set(key, pkg.Clone())
+	}
+	return clone
 }
 
 func WriteLockfile(path string, l *Lockfile) error {
