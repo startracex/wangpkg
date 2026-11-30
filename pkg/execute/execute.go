@@ -45,6 +45,9 @@ func (r *Executor) RunCommand(ctx context.Context, pkg *workspace.Package, dir s
 
 // RunScript runs the named script of pkg, stopping it when ctx is done.
 func (r *Executor) RunScript(ctx context.Context, pkg *workspace.Package, name string, args ...string) error {
+	if !pkg.Scripts.Has(name) {
+		return fmt.Errorf("missing script %q in %s", name, pkg.FilePath)
+	}
 	scriptNames := pkg.Scripts.Lifecycle(name).Slice()
 	for _, scriptName := range scriptNames {
 		script := append([]string{pkg.Scripts[scriptName]}, args...)

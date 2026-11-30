@@ -2,7 +2,6 @@ package uninstall
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -65,7 +64,10 @@ func Uninstall(opts Options) error {
 	lc := lt.Prune(removes, preserves)
 
 	rootPkg := opts.Workspace.Root()
-	rootLockPkg, _ := lt.Workspaces.Get(".")
+	rootLockPkg, ok := lt.Workspaces.Get(".")
+	if !ok {
+		return fmt.Errorf("lockfile has no root workspace entry")
+	}
 	for peerName := range mapDiff(collectPeers(opts.Lockfile), collectPeers(lt)) {
 		if rootLockPkg.Resolutions.Has(peerName) {
 			continue
@@ -93,7 +95,7 @@ func Uninstall(opts Options) error {
 			return fmt.Errorf("format manifest %s: %w", filePath, err)
 		}
 
-		if err := os.WriteFile(filePath, content, 0o644); err != nil {
+		if err := osutil.WriteFileIfNotEqual(filePath, content, 0o644); err != nil {
 			return fmt.Errorf("write manifest %s: %w", filePath, err)
 		}
 	}
