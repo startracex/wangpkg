@@ -68,31 +68,6 @@ func TestSplitLines(t *testing.T) {
 	}
 }
 
-func TestIsDescendant(t *testing.T) {
-	root := filepath.Join("a", "b")
-
-	tests := []struct {
-		name string
-		path string
-		want bool
-	}{
-		{name: "same path", path: root, want: true},
-		{name: "direct child", path: filepath.Join(root, "c"), want: true},
-		{name: "deep descendant", path: filepath.Join(root, "c", "d", "e"), want: true},
-		{name: "parent", path: filepath.Join("a"), want: false},
-		{name: "sibling", path: filepath.Join("a", "z"), want: false},
-		{name: "unrelated", path: filepath.Join("x", "y"), want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := isDescendant(tt.path, root); got != tt.want {
-				t.Errorf("isDescendant(%q, %q) = %v, want %v", tt.path, root, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestIsIgnored(t *testing.T) {
 	root := filepath.Join("repo")
 	rule := ignoreRule{

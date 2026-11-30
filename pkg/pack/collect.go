@@ -38,49 +38,14 @@ func CollectFiles(rootDir string, opts CollectOptions) ([]string, error) {
 	}
 
 	var rules []ignoreRule
-
-	if err := filepath.WalkDir(rootDir, func(dir string, d os.DirEntry, err error) error {
-		if err != nil {
-			return fmt.Errorf("scan ignore files in %s: %w", dir, err)
-		}
-		name := d.Name()
-		if opts.GlobalIgnore != nil && opts.GlobalIgnore.MatchesPath(name) {
-			return skip(d)
-		}
-		if !d.IsDir() {
-			return nil
-		}
-
-		if isIgnored(dir, rules) {
-			return filepath.SkipDir
-		}
-
-		var lines []string
-		for _, ignoreName := range opts.IgnoreFileNames {
-			content, err := os.ReadFile(filepath.Join(dir, ignoreName))
-			if err != nil {
-				continue
-			}
-			for _, line := range splitLines(content) {
-				lines = append(lines, string(line))
-			}
-			break
-		}
-		if len(lines) > 0 {
-			matcher := ignore.CompileIgnoreLines(lines...)
-			rules = append(rules, ignoreRule{dir: dir, matcher: matcher})
-		}
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("scan ignore files under %s: %w", rootDir, err)
-	}
-
 	var result []string
+
 	err = filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("collect %s: %w", path, err)
 		}
 		if path == rootDir {
+			loadIgnoreRules(path, opts.IgnoreFileNames, &rules)
 			return nil
 		}
 		name := d.Name()
@@ -93,27 +58,18 @@ func CollectFiles(rootDir string, opts CollectOptions) ([]string, error) {
 		}
 
 		if d.IsDir() {
+			loadIgnoreRules(path, opts.IgnoreFileNames, &rules)
 			if opts.FileOnly {
 				return nil
 			}
-			if opts.Absolute {
-				result = append(result, path)
-			} else {
-				rel, _ := filepath.Rel(rootDir, path)
-				result = append(result, rel)
-			}
+			result = append(result, collectPath(rootDir, path, opts.Absolute))
 			return nil
 		}
 
 		if opts.DirOnly {
 			return nil
 		}
-		if opts.Absolute {
-			result = append(result, path)
-		} else {
-			rel, _ := filepath.Rel(rootDir, path)
-			result = append(result, rel)
-		}
+		result = append(result, collectPath(rootDir, path, opts.Absolute))
 		return nil
 	})
 	if err != nil {
@@ -123,27 +79,54 @@ func CollectFiles(rootDir string, opts CollectOptions) ([]string, error) {
 	return result, nil
 }
 
+// loadIgnoreRules appends the ignore rules declared in dir.
+func loadIgnoreRules(dir string, ignoreFileNames []string, rules *[]ignoreRule) {
+	for _, ignoreName := range ignoreFileNames {
+		content, err := os.ReadFile(filepath.Join(dir, ignoreName))
+		if err != nil {
+			continue
+		}
+		lines := make([]string, 0, 8)
+		for _, line := range splitLines(content) {
+			lines = append(lines, string(line))
+		}
+		if len(lines) > 0 {
+			*rules = append(*rules, ignoreRule{dir: dir, matcher: ignore.CompileIgnoreLines(lines...)})
+		}
+		return
+	}
+}
+
+func collectPath(rootDir, path string, absolute bool) string {
+	if absolute {
+		return path
+	}
+	rel, err := filepath.Rel(rootDir, path)
+	if err != nil {
+		return path
+	}
+	return rel
+}
+
 // isIgnored reports whether a path is excluded by the ignore rule of any directory above it.
 func isIgnored(path string, rules []ignoreRule) bool {
 	for _, rule := range rules {
-		if !isDescendant(path, rule.dir) {
+		if !hasDirPrefix(path, rule.dir) {
 			continue
 		}
-		rel, _ := filepath.Rel(rule.dir, path)
-		if rule.matcher.MatchesPath(filepath.ToSlash(rel)) {
+		if rule.matcher.MatchesPath(filepath.ToSlash(path[len(rule.dir)+1:])) {
 			return true
 		}
 	}
 	return false
 }
 
-// isDescendant reports whether path lies inside dir.
-func isDescendant(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	if err != nil {
+// hasDirPrefix reports whether path lies inside dir, without building relative paths.
+func hasDirPrefix(path, dir string) bool {
+	if len(path) <= len(dir) || !strings.HasPrefix(path, dir) {
 		return false
 	}
-	return !strings.HasPrefix(rel, "..")
+	return os.IsPathSeparator(path[len(dir)])
 }
 
 // skip tells WalkDir to descend no further into a directory, and to keep going for a file.
