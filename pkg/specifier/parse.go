@@ -37,6 +37,7 @@ func (x Parser) joinGitURL(p, s, r string) *url.URL {
 	if !ok {
 		return nil
 	}
+	r = strings.TrimSuffix(r, ".git")
 	return u.JoinPath(s, r+".git")
 }
 
@@ -111,12 +112,18 @@ func (x Parser) ParseWithAlias(request, alias string) (Specifier, error) {
 		return nil, fmt.Errorf("%w: %q is neither a package nor a repository", ErrCannotResolveRequest, request)
 
 	case "link":
+		if afterScheme == "" {
+			return nil, fmt.Errorf("%w: %q has no path", ErrCannotResolveRequest, request)
+		}
 		return &LinkSpecifier{
 			Path:  pathutil.PrettyPath(afterScheme),
 			alias: alias,
 		}, nil
 
 	case "file":
+		if afterScheme == "" {
+			return nil, fmt.Errorf("%w: %q has no path", ErrCannotResolveRequest, request)
+		}
 		return &FileSpecifier{
 			Path:  pathutil.PrettyPath(afterScheme),
 			alias: alias,
