@@ -267,7 +267,7 @@ func (w *Workspace) graph(pkgs []*Package, inside map[*Package]struct{}) *deps.G
 			case *specifier.LinkSpecifier:
 				targPkg, _ = w.PathOf(v.Path)
 			case *specifier.WorkspaceSpecifier:
-				targPkg, _ = w.NameOf(depAlias)
+				targPkg, _ = w.NameOf(v.Name)
 			}
 			if targPkg == nil {
 				continue
