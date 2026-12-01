@@ -1,7 +1,8 @@
 package constants
 
+// Version lives in version_gen.go: scripts/prepare generates it from npm/wangpkg/package.json,
+// so the reported version and the published npm package can never drift apart.
 const (
-	Version             = "0.0.0"
 	AppName             = "wangpkg"
 	UserConfigDirName   = "." + AppName
 	ModulesStoreDirName = "." + AppName
