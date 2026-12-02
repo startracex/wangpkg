@@ -6,15 +6,6 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-func mustVersion(t *testing.T, s string) *semver.Version {
-	t.Helper()
-	v, err := semver.NewVersion(s)
-	if err != nil {
-		t.Fatalf("parse %q: %v", s, err)
-	}
-	return v
-}
-
 func TestClassifyRange(t *testing.T) {
 	tests := []struct {
 		in   string
@@ -68,7 +59,7 @@ func TestSatisfiesRange(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := SatisfiesRange(tt.value, mustVersion(t, tt.ver)); got != tt.want {
+		if got := SatisfiesRange(tt.value, semver.MustParse(tt.ver)); got != tt.want {
 			t.Errorf("SatisfiesRange(%q, %s) = %v, want %v", tt.value, tt.ver, got, tt.want)
 		}
 	}
@@ -92,7 +83,7 @@ func TestRewriteRange(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got, ok := RewriteRange(tt.value, mustVersion(t, tt.next))
+		got, ok := RewriteRange(tt.value, semver.MustParse(tt.next))
 		if got != tt.want || ok != tt.wantOK {
 			t.Errorf("RewriteRange(%q) = (%q,%v), want (%q,%v)", tt.value, got, ok, tt.want, tt.wantOK)
 		}

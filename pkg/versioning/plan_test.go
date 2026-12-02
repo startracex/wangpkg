@@ -3,6 +3,7 @@ package versioning
 import (
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/startracex/wangpkg/pkg/deps"
 	"github.com/startracex/wangpkg/pkg/manifest"
 	"github.com/startracex/wangpkg/pkg/softtype"
@@ -220,7 +221,7 @@ func TestBuildPlanAppliesExplicitVersionToEverySelectedPackage(t *testing.T) {
 		testPackage{name: "b", version: "2.0.0"},
 	)
 
-	plan, err := BuildPlan(ws, ws.Packages(), Options{Explicit: mustVersion(t, "3.0.0")})
+	plan, err := BuildPlan(ws, ws.Packages(), Options{Explicit: semver.MustParse("3.0.0")})
 	if err != nil {
 		t.Fatal(err)
 	}

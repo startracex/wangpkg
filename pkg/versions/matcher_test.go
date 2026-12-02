@@ -7,11 +7,6 @@ import (
 	"github.com/Masterminds/semver/v3"
 )
 
-func mustVersion(s string) *semver.Version {
-	v, _ := semver.NewVersion(s)
-	return v
-}
-
 func TestAdd_FixedVersion(t *testing.T) {
 	var m Matcher
 
@@ -68,10 +63,10 @@ func TestCheck_FixedVersion(t *testing.T) {
 	var m Matcher
 	_ = m.Add("1.2.3")
 
-	if !m.Check(mustVersion("1.2.3")) {
+	if !m.Check(semver.MustParse("1.2.3")) {
 		t.Fatal("expected version to match")
 	}
-	if m.Check(mustVersion("1.2.4")) {
+	if m.Check(semver.MustParse("1.2.4")) {
 		t.Fatal("did not expect version to match")
 	}
 }
@@ -81,13 +76,13 @@ func TestCheck_ConstraintsAND(t *testing.T) {
 	_ = m.Add(">=1.0.0")
 	_ = m.Add("<2.0.0")
 
-	if !m.Check(mustVersion("1.5.0")) {
+	if !m.Check(semver.MustParse("1.5.0")) {
 		t.Fatal("1.5.0 should satisfy constraints")
 	}
-	if m.Check(mustVersion("2.0.0")) {
+	if m.Check(semver.MustParse("2.0.0")) {
 		t.Fatal("2.0.0 should not satisfy constraints")
 	}
-	if m.Check(mustVersion("0.9.9")) {
+	if m.Check(semver.MustParse("0.9.9")) {
 		t.Fatal("0.9.9 should not satisfy constraints")
 	}
 }
