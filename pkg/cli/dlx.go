@@ -100,7 +100,7 @@ func runDlx(cwd string, regSpec *specifier.RegistrySpecifier, args []string) err
 			Lockfile:       lockfile.New(nil),
 			Workspace:      ws,
 			Weighted:       semaphore.NewWeighted(int64(runtime.NumCPU() * 2)),
-			Storage:        storage.New(sd, rt),
+			Store:          storage.New(sd, rt),
 			PreferLockfile: true,
 		}
 
@@ -113,7 +113,7 @@ func runDlx(cwd string, regSpec *specifier.RegistrySpecifier, args []string) err
 			Lockfile:  lockfile.New(ws),
 			Workspace: resolver.Workspace,
 			Weighted:  resolver.Weighted,
-			Storage:   resolver.Storage,
+			Store:     resolver.Store,
 		}
 
 		if _, err := installer.InstallWorkspace(nodes); err != nil {

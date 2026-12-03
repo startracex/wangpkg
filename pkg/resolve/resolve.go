@@ -82,7 +82,7 @@ type Resolver struct {
 	DocumentsCache *manifest.DocumentCache
 	NpmINI         *npmini.NpmINI
 	Transport      http.RoundTripper
-	Storage        *storage.Storage
+	Store          *storage.Store
 	Weighted       *semaphore.Weighted
 	Workspace      *workspace.Workspace
 	Lockfile       *lockfile.Lockfile

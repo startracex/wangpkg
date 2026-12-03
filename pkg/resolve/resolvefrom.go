@@ -25,7 +25,7 @@ func (r *Resolver) resolveFromLockfilePackage(lockfilePkg *lockfile.Package) (*m
 	}
 	defer r.Weighted.Release(1)
 
-	fm, err := r.Storage.LoadFileMap(lockfilePkg.Integrity)
+	fm, err := r.Store.LoadFileMap(lockfilePkg.Integrity)
 	if err != nil {
 		// If package cache is not available, fallback to lockfile metadata
 		return manifestFromLockfilePackage(lockfilePkg), nil
@@ -34,7 +34,7 @@ func (r *Resolver) resolveFromLockfilePackage(lockfilePkg *lockfile.Package) (*m
 	if !ok {
 		return nil, fmt.Errorf("package.json missing from the file map of %s", lockfilePkg.Integrity)
 	}
-	p, err := r.Storage.RealPath(f.Integrity)
+	p, err := r.Store.RealPath(f.Integrity)
 	if err != nil {
 		return nil, fmt.Errorf("resolve stored path of package.json: %w", err)
 	}

@@ -22,30 +22,30 @@ import (
 	"github.com/startracex/wangpkg/pkg/osutil"
 )
 
-// Storage keeps downloaded package contents on disk, addressed by integrity.
-type Storage struct {
+// Store keeps downloaded package contents on disk, addressed by integrity.
+type Store struct {
 	results   concurrent.CallGroup[*FileMap]
 	Transport http.RoundTripper
 	Dir       string
 }
 
 // New returns a storage rooted at dir, fetching tarballs through transport.
-func New(dir string, transport http.RoundTripper) *Storage {
-	return &Storage{Dir: dir, Transport: transport}
+func New(dir string, transport http.RoundTripper) *Store {
+	return &Store{Dir: dir, Transport: transport}
 }
 
 // getIndexPath returns where the file map of a package is cached.
-func (s *Storage) getIndexPath(hash string) string {
+func (s *Store) getIndexPath(hash string) string {
 	return filepath.Join(s.Dir, "index", chunkPath(hash, []int{2, 2}))
 }
 
 // getChunkPath returns where the content of a file is stored.
-func (s *Storage) getChunkPath(hash string) string {
+func (s *Store) getChunkPath(hash string) string {
 	return filepath.Join(s.Dir, "chunk", chunkPath(hash, []int{2, 2}))
 }
 
 // getTempPath returns the directory used while extracting a tarball.
-func (s *Storage) getTempPath() string {
+func (s *Store) getTempPath() string {
 	return filepath.Join(s.Dir, "tmp")
 }
 
@@ -56,7 +56,7 @@ func IntegrityOf(data []byte) manifest.Integrity {
 }
 
 // FetchArtifact returns the file map of a distribution, downloading and extracting the tarball on a cache miss.
-func (s *Storage) FetchArtifact(d manifest.Dist) (*FileMap, error) {
+func (s *Store) FetchArtifact(d manifest.Dist) (*FileMap, error) {
 	ctx := concurrent.WithCallGroupToken(context.Background())
 	return s.results.DoContext(ctx, d.Integrity.String(), func() (*FileMap, error) {
 		if fm, ok, err := s.loadCachedFileMap(d.Integrity); err != nil {
@@ -83,12 +83,12 @@ func (s *Storage) FetchArtifact(d manifest.Dist) (*FileMap, error) {
 }
 
 // ForgetArtifact releases the in-memory file map of a distribution once its files are materialized.
-func (s *Storage) ForgetArtifact(d manifest.Dist) {
+func (s *Store) ForgetArtifact(d manifest.Dist) {
 	s.results.Forget(d.Integrity.String())
 }
 
 // ImportArtifact stores a local or already-downloaded tarball under d.Integrity.
-func (s *Storage) ImportArtifact(d manifest.Dist, r io.Reader) (*FileMap, error) {
+func (s *Store) ImportArtifact(d manifest.Dist, r io.Reader) (*FileMap, error) {
 	ctx := concurrent.WithCallGroupToken(context.Background())
 	return s.results.DoContext(ctx, d.Integrity.String(), func() (*FileMap, error) {
 		if fm, ok, err := s.loadCachedFileMap(d.Integrity); err != nil {
@@ -101,7 +101,7 @@ func (s *Storage) ImportArtifact(d manifest.Dist, r io.Reader) (*FileMap, error)
 }
 
 // IngestTarball extracts a tarball whose integrity is not known yet.
-func (s *Storage) IngestTarball(tarballURL string, r io.Reader) (*FileMap, manifest.Integrity, error) {
+func (s *Store) IngestTarball(tarballURL string, r io.Reader) (*FileMap, manifest.Integrity, error) {
 	h := sha512.New()
 	pm, err := s.extractFiles(io.TeeReader(r, h))
 	if err != nil {
@@ -117,11 +117,11 @@ func (s *Storage) IngestTarball(tarballURL string, r io.Reader) (*FileMap, manif
 }
 
 // GitDir returns the checkout directory for a resolved git commit.
-func (s *Storage) GitDir(commit string) string {
+func (s *Store) GitDir(commit string) string {
 	return filepath.Join(s.Dir, "git", commit)
 }
 
-func (s *Storage) loadCachedFileMap(integrity manifest.Integrity) (*FileMap, bool, error) {
+func (s *Store) loadCachedFileMap(integrity manifest.Integrity) (*FileMap, bool, error) {
 	ihex, err := integrity.Hex()
 	if err != nil {
 		return nil, false, fmt.Errorf("decode integrity %s: %w", integrity, err)
@@ -133,7 +133,7 @@ func (s *Storage) loadCachedFileMap(integrity manifest.Integrity) (*FileMap, boo
 	return nil, false, nil
 }
 
-func (s *Storage) extractAndIndex(d manifest.Dist, body io.Reader) (*FileMap, error) {
+func (s *Store) extractAndIndex(d manifest.Dist, body io.Reader) (*FileMap, error) {
 	tmpDir, err := s.ensureTempDir()
 	if err != nil {
 		return nil, err
@@ -151,7 +151,7 @@ func (s *Storage) extractAndIndex(d manifest.Dist, body io.Reader) (*FileMap, er
 	return fm, nil
 }
 
-func (s *Storage) extractFiles(body io.Reader) (*PathMap[File], error) {
+func (s *Store) extractFiles(body io.Reader) (*PathMap[File], error) {
 	tmpDir, err := s.ensureTempDir()
 	if err != nil {
 		return nil, err
@@ -164,7 +164,7 @@ func (s *Storage) extractFiles(body io.Reader) (*PathMap[File], error) {
 	return pm, nil
 }
 
-func (s *Storage) writeIndex(integrity manifest.Integrity, fm *FileMap) error {
+func (s *Store) writeIndex(integrity manifest.Integrity, fm *FileMap) error {
 	ihex, err := integrity.Hex()
 	if err != nil {
 		return fmt.Errorf("decode integrity %s: %w", integrity, err)
@@ -180,7 +180,7 @@ func (s *Storage) writeIndex(integrity manifest.Integrity, fm *FileMap) error {
 }
 
 // RealPath returns where the content identified by an integrity is stored.
-func (s *Storage) RealPath(i manifest.Integrity) (string, error) {
+func (s *Store) RealPath(i manifest.Integrity) (string, error) {
 	ihex, err := i.Hex()
 	if err != nil {
 		return "", fmt.Errorf("decode integrity %s: %w", i, err)
@@ -189,7 +189,7 @@ func (s *Storage) RealPath(i manifest.Integrity) (string, error) {
 }
 
 // LoadFileMap reads the cached file map of an already stored package.
-func (s *Storage) LoadFileMap(i manifest.Integrity) (*FileMap, error) {
+func (s *Store) LoadFileMap(i manifest.Integrity) (*FileMap, error) {
 	ihex, err := i.Hex()
 	if err != nil {
 		return nil, fmt.Errorf("decode integrity %s: %w", i, err)
@@ -203,7 +203,7 @@ func (s *Storage) LoadFileMap(i manifest.Integrity) (*FileMap, error) {
 }
 
 // ensureTempDir creates the staging directory used while extracting a tarball.
-func (s *Storage) ensureTempDir() (string, error) {
+func (s *Store) ensureTempDir() (string, error) {
 	dir := s.getTempPath()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create temp dir %s: %w", dir, err)
@@ -224,7 +224,7 @@ func safeEntryName(name string) bool {
 }
 
 // newEntryWriter returns the tar entry handler that stores each file as a content-addressed chunk and records it in the file map.
-func (s *Storage) newEntryWriter(pm *PathMap[File], tmpDir string) func(*tar.Header, *tar.Reader) error {
+func (s *Store) newEntryWriter(pm *PathMap[File], tmpDir string) func(*tar.Header, *tar.Reader) error {
 	buf := make([]byte, copyBufferSize)
 	return func(tarHeader *tar.Header, tarReader *tar.Reader) error {
 		if tarHeader.Typeflag != tar.TypeReg {

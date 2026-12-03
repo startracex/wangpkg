@@ -28,7 +28,7 @@ func (r *Resolver) manifestFromFileMap(fm *storage.FileMap) (*manifest.Manifest,
 	if !ok {
 		return nil, fmt.Errorf("package.json missing from tarball")
 	}
-	p, err := r.Storage.RealPath(f.Integrity)
+	p, err := r.Store.RealPath(f.Integrity)
 	if err != nil {
 		return nil, fmt.Errorf("resolve stored package.json: %w", err)
 	}
@@ -67,7 +67,7 @@ func (r *Resolver) ResolveFileSpecifier(spec *specifier.FileSpecifier) (*manifes
 	defer func() { _ = file.Close() }()
 
 	tarballURL := "file://" + filepath.ToSlash(path)
-	fm, integrity, err := r.Storage.IngestTarball(tarballURL, file)
+	fm, integrity, err := r.Store.IngestTarball(tarballURL, file)
 	if err != nil {
 		return nil, nil, fmt.Errorf("import tarball %s: %w", path, err)
 	}
@@ -94,7 +94,7 @@ func (r *Resolver) ResolveURLSpecifier(spec *specifier.URLSpecifier) (*manifest.
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	fm, integrity, err := r.Storage.IngestTarball(spec.URL.String(), resp.Body)
+	fm, integrity, err := r.Store.IngestTarball(spec.URL.String(), resp.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("import tarball %s: %w", spec.URL, err)
 	}
@@ -142,7 +142,7 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 	}
 
 	if spec.Commit != "" {
-		pkgDir := gitPkgDir(r.Storage.GitDir(spec.Commit), spec.Subpath)
+		pkgDir := gitPkgDir(r.Store.GitDir(spec.Commit), spec.Subpath)
 		if _, err := os.Stat(filepath.Join(pkgDir, "package.json")); err == nil {
 			m, err := manifest.ReadFile(filepath.Join(pkgDir, "package.json"))
 			if err != nil {
@@ -156,7 +156,7 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 		return nil, nil, fmt.Errorf("offline mode: git dependency %s is not checked out", spec)
 	}
 
-	tmpParent := filepath.Join(r.Storage.Dir, "git", "tmp")
+	tmpParent := filepath.Join(r.Store.Dir, "git", "tmp")
 	if err := os.MkdirAll(tmpParent, 0o755); err != nil {
 		return nil, nil, fmt.Errorf("create git temp dir: %w", err)
 	}
@@ -198,7 +198,7 @@ func (r *Resolver) ResolveGitSpecifier(spec *specifier.GitSpecifier) (*manifest.
 		return nil, nil, fmt.Errorf("git rev-parse: %w", err)
 	}
 	commit := strings.TrimSpace(string(commitOut))
-	dest := r.Storage.GitDir(commit)
+	dest := r.Store.GitDir(commit)
 	if _, err := os.Stat(dest); err != nil {
 		_ = os.RemoveAll(dest)
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {

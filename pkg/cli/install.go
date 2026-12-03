@@ -158,7 +158,7 @@ func RunInstall(cwd string, opts InstallOptions) error {
 	packageAliases := make(map[*workspace.Package][]string)
 	var updateAliases map[string]struct{}
 	if opts.Update {
-		packageAliases, updateAliases, err = prepareUpdate(cwd, ws, pkgs, opts)
+		packageAliases, updateAliases, err = prepareUpdate(cwd, ws, opts)
 		if err != nil {
 			return err
 		}
@@ -228,7 +228,7 @@ func RunInstall(cwd string, opts InstallOptions) error {
 		Lockfile:       baseLockfile,
 		Workspace:      ws,
 		Weighted:       semaphore.NewWeighted(int64(max(1, opts.Concurrency))),
-		Storage:        storage.New(sd, rt),
+		Store:          storage.New(sd, rt),
 		Locked:         opts.Locked,
 		PreferLockfile: true,
 		NoPeer:         opts.NoPeer,
@@ -242,7 +242,7 @@ func RunInstall(cwd string, opts InstallOptions) error {
 		return err
 	}
 	installer := &install.Installer{
-		Storage:        resolver.Storage,
+		Store:          resolver.Store,
 		Lockfile:       targetLockfile,
 		Workspace:      ws,
 		Weighted:       resolver.Weighted,
@@ -272,7 +272,7 @@ func RunInstall(cwd string, opts InstallOptions) error {
 	return nil
 }
 
-func prepareUpdate(cwd string, ws *workspace.Workspace, pkgs []*workspace.Package, opts InstallOptions) (map[*workspace.Package][]string, map[string]struct{}, error) {
+func prepareUpdate(cwd string, ws *workspace.Workspace, opts InstallOptions) (map[*workspace.Package][]string, map[string]struct{}, error) {
 	packageAliases := make(map[*workspace.Package][]string)
 	updateAliases := make(map[string]struct{})
 

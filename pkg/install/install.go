@@ -53,7 +53,7 @@ type materializeState struct {
 }
 
 type Installer struct {
-	Storage        *storage.Storage
+	Store          *storage.Store
 	Lockfile       *lockfile.Lockfile
 	PackageAliases map[*workspace.Package][]string
 	Platform       platform.Platform
@@ -143,7 +143,7 @@ func (i *Installer) copyFileMap(distPath string, fm *storage.FileMap) error {
 			}
 			dirs[dir] = struct{}{}
 		}
-		src, err := i.Storage.RealPath(file.Integrity)
+		src, err := i.Store.RealPath(file.Integrity)
 		if err != nil {
 			return fmt.Errorf("resolve stored path of %s: %w", name, err)
 		}
@@ -587,7 +587,7 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 		if spec.Commit == "" {
 			return "", nil, fmt.Errorf("git dependency %s is not pinned to a commit", spec)
 		}
-		src := i.Storage.GitDir(spec.Commit)
+		src := i.Store.GitDir(spec.Commit)
 		if spec.Subpath != "" {
 			src = filepath.Join(src, filepath.FromSlash(spec.Subpath))
 		}
@@ -618,7 +618,7 @@ func (i *Installer) fetchArtifact(d manifest.Dist) (*storage.FileMap, error) {
 		}
 		defer i.Weighted.Release(1)
 	}
-	return i.Storage.FetchArtifact(d)
+	return i.Store.FetchArtifact(d)
 }
 
 func (i *Installer) materializeFetched(node *resolve.ResolvedNode, distPath string) error {
@@ -629,7 +629,7 @@ func (i *Installer) materializeFetched(node *resolve.ResolvedNode, distPath stri
 	if err := i.materialize(distPath, fm); err != nil {
 		return err
 	}
-	i.Storage.ForgetArtifact(node.Manifest.Dist)
+	i.Store.ForgetArtifact(node.Manifest.Dist)
 	return nil
 }
 
@@ -643,9 +643,9 @@ func (i *Installer) importLocalArtifact(node *resolve.ResolvedNode, distPath, sr
 	var fm *storage.FileMap
 	indexed := node.Manifest.Dist.Integrity != ""
 	if indexed {
-		fm, err = i.Storage.ImportArtifact(node.Manifest.Dist, file)
+		fm, err = i.Store.ImportArtifact(node.Manifest.Dist, file)
 	} else {
-		fm, _, err = i.Storage.IngestTarball(tarballURL, file)
+		fm, _, err = i.Store.IngestTarball(tarballURL, file)
 	}
 	if err != nil {
 		return err
@@ -654,7 +654,7 @@ func (i *Installer) importLocalArtifact(node *resolve.ResolvedNode, distPath, sr
 		return err
 	}
 	if indexed {
-		i.Storage.ForgetArtifact(node.Manifest.Dist)
+		i.Store.ForgetArtifact(node.Manifest.Dist)
 	}
 	return nil
 }
