@@ -1,6 +1,10 @@
 package pack
 
 import (
+	"archive/tar"
+	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,5 +134,130 @@ func TestMustIncludeFilesSkipsDirectories(t *testing.T) {
 	names := baseNames(t, got)
 	if slices.Contains(names, "node_modules") {
 		t.Errorf("directories must be skipped, got %v", names)
+	}
+}
+
+func TestNewRequiresWorkspaceRoot(t *testing.T) {
+	_, err := New(workspace.New())
+	if !errors.Is(err, workspace.ErrNoWorkspaceRoot) {
+		t.Fatalf("New() error = %v, want %v", err, workspace.ErrNoWorkspaceRoot)
+	}
+}
+
+func TestPackerWriteAddsRootLicense(t *testing.T) {
+	ws, demo := testWorkspace(t, map[string]string{
+		"LICENSE": "root-license",
+	}, map[string]string{
+		"index.js": "module.exports = 1",
+	})
+
+	got := packedFiles(t, ws, demo)
+	if got["package/LICENSE"] != "root-license" {
+		t.Errorf("package/LICENSE = %q, want root license", got["package/LICENSE"])
+	}
+	if _, ok := got["package/package.json"]; !ok {
+		t.Errorf("package/package.json missing, got %v", got)
+	}
+
+	rootPacked := packedFiles(t, ws, ws.Root())
+	if rootPacked["package/LICENSE"] != "root-license" {
+		t.Errorf("root package/LICENSE = %q, want root license once", rootPacked["package/LICENSE"])
+	}
+}
+
+func TestPackerWritePrefersPackageLicense(t *testing.T) {
+	ws, demo := testWorkspace(t, map[string]string{
+		"LICENSE": "root-license",
+	}, map[string]string{
+		"LICENSE.md": "package-license",
+	})
+
+	got := packedFiles(t, ws, demo)
+	if got["package/LICENSE.md"] != "package-license" {
+		t.Errorf("package/LICENSE.md = %q, want package license", got["package/LICENSE.md"])
+	}
+	if _, ok := got["package/LICENSE"]; ok {
+		t.Errorf("root license must not replace the package license, got %v", got)
+	}
+}
+
+func TestPackerWriteKeepsRootLicenseExtension(t *testing.T) {
+	ws, demo := testWorkspace(t, map[string]string{
+		"LICENSE.md": "root-license-md",
+	}, nil)
+
+	got := packedFiles(t, ws, demo)
+	if got["package/LICENSE.md"] != "root-license-md" {
+		t.Errorf("package/LICENSE.md = %q, want root license", got["package/LICENSE.md"])
+	}
+}
+
+func testWorkspace(t *testing.T, rootFiles, pkgFiles map[string]string) (*workspace.Workspace, *workspace.Package) {
+	t.Helper()
+	rootDir := t.TempDir()
+	writeTestFile(t, filepath.Join(rootDir, "package.json"), `{"name":"root","version":"0.0.0","workspaces":["packages/*"]}`)
+	for name, content := range rootFiles {
+		writeTestFile(t, filepath.Join(rootDir, name), content)
+	}
+	pkgDir := filepath.Join(rootDir, "packages", "demo")
+	writeTestFile(t, filepath.Join(pkgDir, "package.json"), `{"name":"demo","version":"1.2.3"}`)
+	for name, content := range pkgFiles {
+		writeTestFile(t, filepath.Join(pkgDir, filepath.FromSlash(name)), content)
+	}
+
+	ws := workspace.New()
+	if err := ws.FindPackages(pkgDir); err != nil {
+		t.Fatalf("FindPackages: %v", err)
+	}
+	demo, ok := ws.NameOf("demo")
+	if !ok {
+		t.Fatal("demo package not found")
+	}
+	return ws, demo
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("WriteFile(%s): %v", path, err)
+	}
+}
+
+func packedFiles(t *testing.T, ws *workspace.Workspace, pkg *workspace.Package) map[string]string {
+	t.Helper()
+	packer, err := New(ws)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := packer.Write(pkg, tw); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar: %v", err)
+	}
+
+	tr := tar.NewReader(&buf)
+	got := make(map[string]string)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return got
+		}
+		if err != nil {
+			t.Fatalf("read tar: %v", err)
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("read %s: %v", hdr.Name, err)
+		}
+		if _, ok := got[hdr.Name]; ok {
+			t.Errorf("duplicate tar entry %s", hdr.Name)
+		}
+		got[hdr.Name] = string(body)
 	}
 }

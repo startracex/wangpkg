@@ -104,16 +104,12 @@ func RunPublish(cwd string, opts PublishOptions) error {
 		return err
 	}
 
-	tmpMap := concurrent.NewMap[string, *workspace.Package](0)
-	lp, err := pack.FindSimilarFiles(ws.Root().Dir, pack.AlwaysInclude[1:])
+	packer, err := pack.New(ws)
 	if err != nil {
 		return err
 	}
-	pi := &pack.Init{
-		Workspace:   ws,
-		Prefix:      "package",
-		LicensePath: lp,
-	}
+
+	tmpMap := concurrent.NewMap[string, *workspace.Package](0)
 
 	eg := concurrent.NewErrGroup()
 	for _, pkg := range pkgs {
@@ -122,7 +118,7 @@ func RunPublish(cwd string, opts PublishOptions) error {
 			return err
 		}
 		eg.Delay(func() error {
-			tmpFilePath, err := createTarball(tmpDir, pi, pkg)
+			tmpFilePath, err := createTarball(tmpDir, packer, pkg)
 			if err != nil {
 				return err
 			}

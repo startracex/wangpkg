@@ -18,11 +18,17 @@ import (
 	"github.com/startracex/wangpkg/pkg/workspace"
 )
 
-var AlwaysInclude = []string{
-	"README",
+// licenseNames are the file stems treated as a license when a package has none of its own.
+var licenseNames = []string{
 	"LICENSE",
 	"LICENCE",
 }
+
+// AlwaysInclude lists the file stems always packed from a package directory.
+var AlwaysInclude = append([]string{"README"}, licenseNames...)
+
+// tarballPrefix is the directory npm places at the root of a packed tarball.
+const tarballPrefix = "package"
 
 var AlwaysExclude = []string{
 	`.git`,
@@ -111,15 +117,30 @@ func PackName(name string) string {
 	return name
 }
 
-type Init struct {
-	*workspace.Workspace
-	LicensePath string
-	Prefix      string
+// Packer writes workspace packages into npm-style tarballs.
+type Packer struct {
+	license string
 }
 
-// Create writes the tarball of a package into writer.
-func (i *Init) Create(pkg *workspace.Package, writer *tar.Writer) (err error) {
-	prefix := i.Prefix
+// New returns a packer that falls back to the license file at the workspace root.
+func New(ws *workspace.Workspace) (*Packer, error) {
+	if ws == nil || ws.Root() == nil {
+		return nil, fmt.Errorf("find workspace license: %w", workspace.ErrNoWorkspaceRoot)
+	}
+	name, err := FindSimilarFiles(ws.Root().Dir, licenseNames)
+	if err != nil {
+		return nil, fmt.Errorf("find workspace license: %w", err)
+	}
+	p := &Packer{}
+	if name != "" {
+		p.license = filepath.Join(ws.Root().Dir, name)
+	}
+	return p, nil
+}
+
+// Write adds the files of pkg to writer.Each entry is placed under package/.
+// When pkg has no license file, the workspace root license is included.
+func (p *Packer) Write(pkg *workspace.Package, writer *tar.Writer) error {
 	paths, err := IncludeFileMap(pkg)
 	if err != nil {
 		return fmt.Errorf("collect files of %s: %w", pkg.Name, err)
@@ -127,7 +148,7 @@ func (i *Init) Create(pkg *workspace.Package, writer *tar.Writer) (err error) {
 	hasLicense := false
 	for _, rel := range slices.Sorted(maps.Keys(paths)) {
 		abs := paths[rel]
-		name := filepath.ToSlash(filepath.Join(prefix, rel))
+		name := filepath.ToSlash(filepath.Join(tarballPrefix, rel))
 		if abs == pkg.FilePath {
 			if err := writeSyncedManifest(pkg, name, writer); err != nil {
 				return fmt.Errorf("write manifest of %s: %w", pkg.Name, err)
@@ -138,15 +159,13 @@ func (i *Init) Create(pkg *workspace.Package, writer *tar.Writer) (err error) {
 		if err := writeLocalFile(abs, name, writer); err != nil {
 			return fmt.Errorf("write %s: %w", abs, err)
 		}
-		hasLicense = hasLicense || containsFold(AlwaysInclude[1:], trimExt(rel))
+		hasLicense = hasLicense || containsFold(licenseNames, trimExt(rel))
 	}
-	if !hasLicense {
-		if filePath := i.LicensePath; filePath != "" {
-			fileName := filepath.Base(filePath)
-			name := filepath.ToSlash(filepath.Join(prefix, fileName))
-			if err := writeLocalFile(filePath, name, writer); err != nil {
-				return fmt.Errorf("write license %s: %w", filePath, err)
-			}
+	if !hasLicense && p.license != "" {
+		fileName := filepath.Base(p.license)
+		name := filepath.ToSlash(filepath.Join(tarballPrefix, fileName))
+		if err := writeLocalFile(p.license, name, writer); err != nil {
+			return fmt.Errorf("write license %s: %w", p.license, err)
 		}
 	}
 	return nil

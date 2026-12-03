@@ -92,14 +92,9 @@ func RunPack(cwd string, opts PackOptions) error {
 		return err
 	}
 
-	lp, err := pack.FindSimilarFiles(ws.Root().Dir, pack.AlwaysInclude[1:])
+	packer, err := pack.New(ws)
 	if err != nil {
 		return err
-	}
-	pi := &pack.Init{
-		Workspace:   ws,
-		Prefix:      "package",
-		LicensePath: lp,
 	}
 
 	tmpMap := concurrent.NewMap[string, *workspace.Package](0)
@@ -117,7 +112,7 @@ func RunPack(cwd string, opts PackOptions) error {
 		}
 
 		eg.Delay(func() error {
-			tmpFilePath, err := createTarball(tmpDir, pi, pkg)
+			tmpFilePath, err := createTarball(tmpDir, packer, pkg)
 			if err != nil {
 				return err
 			}
@@ -150,7 +145,7 @@ func RunPack(cwd string, opts PackOptions) error {
 	return nil
 }
 
-func createTarball(dir string, pi *pack.Init, pkg *workspace.Package) (string, error) {
+func createTarball(dir string, packer *pack.Packer, pkg *workspace.Package) (string, error) {
 	tmpFile, err := os.CreateTemp(dir, fmt.Sprintf("%s-%s-*.tgz", pack.PackName(pkg.Name), pkg.Version))
 	if err != nil {
 		return "", err
@@ -164,7 +159,7 @@ func createTarball(dir string, pi *pack.Init, pkg *workspace.Package) (string, e
 
 	gw := gzip.NewWriter(tmpFile)
 	tw := tar.NewWriter(gw)
-	if err := pi.Create(pkg, tw); err != nil {
+	if err := packer.Write(pkg, tw); err != nil {
 		_ = tw.Close()
 		_ = gw.Close()
 		return discard(err)
