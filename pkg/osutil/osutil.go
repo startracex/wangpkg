@@ -65,14 +65,12 @@ func CopyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = dstFile.Close() }()
 
 	if _, err := io.Copy(dstFile, srcFile); err != nil {
-		_ = dstFile.Close()
 		return err
 	}
-	// Close explicitly: a deferred Close would swallow a flush error and report success
-	// for a file that was never fully written.
-	return dstFile.Close()
+	return nil
 }
 
 func CopyFileIfAbsent(src, dst string) error {

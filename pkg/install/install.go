@@ -63,6 +63,8 @@ type Installer struct {
 	Latest         bool
 	Previous       *lockfile.Lockfile
 	materialized   concurrent.Map[string, *materializeState]
+	fetched        concurrent.Map[string, struct{}]
+	copies         copyLanes
 }
 
 // InstallWorkspace installs the resolved nodes of every workspace package.
@@ -147,7 +149,9 @@ func (i *Installer) copyFileMap(distPath string, fm *storage.FileMap) error {
 		if err != nil {
 			return fmt.Errorf("resolve stored path of %s: %w", name, err)
 		}
-		if err := osutil.CopyFileIfAbsent(src, dst); err != nil {
+		if err := i.copies.do(src, func() error {
+			return osutil.CopyFileIfAbsent(src, dst)
+		}); err != nil {
 			return fmt.Errorf("materialize %s: %w", name, err)
 		}
 		return nil
@@ -433,14 +437,7 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 			continue
 		}
 
-		peerPath := filepath.Join(
-			i.Workspace.Root().Dir,
-			constants.ModulesDirName,
-			constants.ModulesStoreDirName,
-			storeName(peerName, regSpec.Version),
-			constants.ModulesDirName,
-			peerName,
-		)
+		peerPath := i.contentDir(peerName, regSpec.Version)
 		linkPath := filepath.Join(distPath, constants.ModulesDirName, peerName)
 		ir.Links = append(ir.Links, Link{Target: linkPath, Source: peerPath})
 	}
@@ -478,22 +475,10 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.Package, shouldStore bool) (string, *Link, error) {
 	switch spec := node.Specifier.(type) {
 	case *specifier.RegistrySpecifier:
-		pkgName := node.Manifest.Name
-		pkgVersion := node.Manifest.Version
-		if pkgName == "" {
-			pkgName = spec.Name
+		distPath, ok := i.fetchDistPath(node)
+		if !ok {
+			return "", nil, fmt.Errorf("registry package %s has no install path", spec)
 		}
-		if pkgVersion == "" {
-			pkgVersion = spec.Version
-		}
-		distPath := filepath.Join(
-			i.Workspace.Root().Dir,
-			constants.ModulesDirName,
-			constants.ModulesStoreDirName,
-			storeName(pkgName, pkgVersion),
-			constants.ModulesDirName,
-			pkgName,
-		)
 		if !shouldStore {
 			return distPath, nil, nil
 		}
@@ -502,7 +487,7 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 			return distPath, nil, nil
 		}
 		if err := i.materializeFetched(node, distPath); err != nil {
-			return "", nil, fmt.Errorf("fetch artifact of %s@%s: %w", pkgName, pkgVersion, err)
+			return "", nil, fmt.Errorf("fetch artifact of %s: %w", spec, err)
 		}
 		return distPath, nil, nil
 
@@ -538,14 +523,7 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 		if pkgVersion == "" {
 			pkgVersion = "0.0.0"
 		}
-		distPath := filepath.Join(
-			i.Workspace.Root().Dir,
-			constants.ModulesDirName,
-			constants.ModulesStoreDirName,
-			storeName(pkgName, pkgVersion),
-			constants.ModulesDirName,
-			pkgName,
-		)
+		distPath := i.contentDir(pkgName, pkgVersion)
 		if !shouldStore {
 			return distPath, nil, nil
 		}
@@ -559,22 +537,10 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 		return distPath, nil, nil
 
 	case *specifier.URLSpecifier:
-		pkgName := node.Manifest.Name
-		if pkgName == "" {
-			pkgName = spec.Alias()
+		distPath, ok := i.fetchDistPath(node)
+		if !ok {
+			return "", nil, fmt.Errorf("url package %s has no install path", spec)
 		}
-		pkgVersion := node.Manifest.Version
-		if pkgVersion == "" {
-			pkgVersion = "0.0.0"
-		}
-		distPath := filepath.Join(
-			i.Workspace.Root().Dir,
-			constants.ModulesDirName,
-			constants.ModulesStoreDirName,
-			storeName(pkgName, pkgVersion),
-			constants.ModulesDirName,
-			pkgName,
-		)
 		if !shouldStore {
 			return distPath, nil, nil
 		}
@@ -609,6 +575,54 @@ func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.P
 	default:
 		return "", nil, fmt.Errorf("unsupported specifier type for installation: %T", node.Specifier)
 	}
+}
+
+// fetchDistPath returns the virtual-store directory of a registry or URL package.
+func (i *Installer) fetchDistPath(node *resolve.ResolvedNode) (string, bool) {
+	name, version, ok := remoteIdentity(node)
+	if !ok {
+		return "", false
+	}
+	return i.contentDir(name, version), true
+}
+
+func remoteIdentity(node *resolve.ResolvedNode) (name, version string, ok bool) {
+	switch spec := node.Specifier.(type) {
+	case *specifier.RegistrySpecifier:
+		name = node.Manifest.Name
+		version = node.Manifest.Version
+		if name == "" {
+			name = spec.Name
+		}
+		if version == "" {
+			version = spec.Version
+		}
+		return name, version, true
+	case *specifier.URLSpecifier:
+		name = node.Manifest.Name
+		if name == "" {
+			name = spec.Alias()
+		}
+		version = node.Manifest.Version
+		if version == "" {
+			version = "0.0.0"
+		}
+		return name, version, true
+	default:
+		return "", "", false
+	}
+}
+
+// contentDir is the materialized directory of one package version inside the virtual store.
+func (i *Installer) contentDir(name, version string) string {
+	return filepath.Join(
+		i.Workspace.Root().Dir,
+		constants.ModulesDirName,
+		constants.ModulesStoreDirName,
+		storeName(name, version),
+		constants.ModulesDirName,
+		name,
+	)
 }
 
 func (i *Installer) fetchArtifact(d manifest.Dist) (*storage.FileMap, error) {
