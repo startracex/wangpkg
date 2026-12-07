@@ -1,6 +1,6 @@
 {
     "name": "@wangpkg/win32-arm64",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "The win32-arm64 (windows-arm64) binary for wangpkg.",
     "exports": {
         ".": "./wangpkg.exe",

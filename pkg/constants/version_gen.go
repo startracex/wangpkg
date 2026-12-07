@@ -3,4 +3,4 @@
 package constants
 
 // Version is reported by the wangpkg --version command.
-const Version = "0.3.0"
+const Version = "0.4.0"
