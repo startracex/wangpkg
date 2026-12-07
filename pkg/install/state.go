@@ -57,7 +57,7 @@ func packageFingerprints(ws *workspace.Workspace) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		pkgs[pkg.Rel] = sum
+		pkgs[pkg.Dir] = sum
 	}
 	return pkgs, nil
 }
