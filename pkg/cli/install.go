@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/gookit/color"
+	"github.com/startracex/ciinfo"
 	"github.com/startracex/wangpkg/pkg/auth"
 	"github.com/startracex/wangpkg/pkg/constants"
 	"github.com/startracex/wangpkg/pkg/deps"
@@ -18,12 +20,14 @@ import (
 	"github.com/startracex/wangpkg/pkg/npmconfig"
 	"github.com/startracex/wangpkg/pkg/npmini"
 	"github.com/startracex/wangpkg/pkg/platform"
+	"github.com/startracex/wangpkg/pkg/progress"
 	"github.com/startracex/wangpkg/pkg/resolve"
 	"github.com/startracex/wangpkg/pkg/specifier"
 	"github.com/startracex/wangpkg/pkg/storage"
 	"github.com/startracex/wangpkg/pkg/workspace"
 	"github.com/urfave/cli/v2"
 	"golang.org/x/sync/semaphore"
+	"golang.org/x/term"
 )
 
 var InstallCommand = &cli.Command{
@@ -210,6 +214,11 @@ func RunInstall(cwd string, opts InstallOptions) error {
 		return err
 	}
 
+	bars := newInstallProgress()
+	if bars != nil {
+		defer bars.view.Close()
+	}
+
 	rt := auth.NewTransport(ni, nil)
 	if opts.Offline {
 		rt = httputil.OfflineTransport()
@@ -236,11 +245,15 @@ func RunInstall(cwd string, opts InstallOptions) error {
 		Update:         opts.Update,
 		Latest:         opts.Latest,
 		UpdateAliases:  updateAliases,
+		OnResolve: func(*resolve.ResolveResult) {
+			bars.bumpResolved()
+		},
 	}
 	nodes, err := resolver.ResolveWorkspace()
 	if err != nil {
 		return err
 	}
+	bars.beginInstall(countInstallNodes(nodes))
 	installer := &install.Installer{
 		Store:          resolver.Store,
 		Lockfile:       targetLockfile,
@@ -251,6 +264,9 @@ func RunInstall(cwd string, opts InstallOptions) error {
 		Latest:         opts.Latest,
 		PackageAliases: packageAliases,
 		Previous:       baseLockfile,
+		OnInstall: func(*install.InstallResult) {
+			bars.bumpInstalled()
+		},
 	}
 
 	if _, err := installer.InstallWorkspace(nodes); err != nil {
@@ -267,6 +283,9 @@ func RunInstall(cwd string, opts InstallOptions) error {
 
 	if err := r.RunPost("install", pkgs...); err != nil {
 		return err
+	}
+	if bars != nil {
+		bars.view.Close()
 	}
 	fmt.Printf("Done in %s\n", time.Since(start).Truncate(time.Millisecond))
 	return nil
@@ -457,4 +476,87 @@ func localPackageAlias(cwd, rel string) (string, error) {
 		return fallback, nil
 	}
 	return m.Name, nil
+}
+
+type installProgress struct {
+	view      *progress.Progress
+	resolved  *progress.Bar
+	installed *progress.Bar
+}
+
+func newInstallProgress() *installProgress {
+	ci := ciinfo.GetInfo()
+	if ci.IsCI || !term.IsTerminal(int(os.Stdout.Fd())) {
+		return nil
+	}
+	resolved := &progress.Bar{
+		Label: "Resolved",
+		Spin:  true,
+		Print: paint(color.FgGreen),
+	}
+	installed := &progress.Bar{
+		Label: "Installed",
+		Print: paint(color.FgCyan),
+	}
+	view := progress.New(progress.Options{Writer: os.Stdout})
+	view.Start()
+	view.Set(resolved)
+	return &installProgress{view: view, resolved: resolved, installed: installed}
+}
+
+func (p *installProgress) bumpResolved() {
+	if p == nil {
+		return
+	}
+	p.resolved.Value.Add(1)
+}
+
+func (p *installProgress) bumpInstalled() {
+	if p == nil {
+		return
+	}
+	p.installed.Value.Add(1)
+}
+
+func (p *installProgress) beginInstall(total int) {
+	if p == nil {
+		return
+	}
+	p.resolved.Lock()
+	p.resolved.Spin = false
+	p.resolved.Unlock()
+	if total <= 0 {
+		p.view.Set(p.resolved)
+		return
+	}
+	p.installed.Total = int64(total)
+	p.view.Set(p.resolved, p.installed)
+}
+
+func paint(c color.Color) func(string) string {
+	return func(s string) string { return c.Sprint(s) }
+}
+
+func countInstallNodes(nodes map[*workspace.Package]map[string]*resolve.ResolvedNode) int {
+	seen := make(map[string]struct{})
+	var walk func(*resolve.ResolvedNode)
+	walk = func(n *resolve.ResolvedNode) {
+		if n == nil || n.Specifier == nil {
+			return
+		}
+		key := n.Specifier.String()
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		for _, dep := range n.Dependencies {
+			walk(dep)
+		}
+	}
+	for _, pkgNodes := range nodes {
+		for _, n := range pkgNodes {
+			walk(n)
+		}
+	}
+	return len(seen)
 }

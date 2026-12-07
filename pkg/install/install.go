@@ -62,8 +62,10 @@ type Installer struct {
 	Locked         bool
 	Latest         bool
 	Previous       *lockfile.Lockfile
+	OnInstall      func(*InstallResult)
 	materialized   concurrent.Map[string, *materializeState]
 	fetched        concurrent.Map[string, struct{}]
+	seenInstalled  concurrent.Map[string, struct{}]
 	copies         copyLanes
 }
 
@@ -469,7 +471,19 @@ func (i *Installer) installResolvedNode(node *resolve.ResolvedNode, pkg *workspa
 		ir.Links = append(ir.Links, Link{Target: newname, Source: result.DistPath})
 	}
 
+	if i.OnInstall != nil && i.markInstalled(key) {
+		i.OnInstall(ir)
+	}
 	return ir, nil
+}
+
+func (i *Installer) markInstalled(key string) bool {
+	var isNew bool
+	i.seenInstalled.Take(key, func(old struct{}, hasOld bool) (struct{}, bool) {
+		isNew = !hasOld
+		return old, false
+	})
+	return isNew
 }
 
 func (i *Installer) prepareArtifact(node *resolve.ResolvedNode, pkg *workspace.Package, shouldStore bool) (string, *Link, error) {

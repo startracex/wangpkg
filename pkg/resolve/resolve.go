@@ -74,7 +74,7 @@ type ResolveOptions struct {
 }
 
 type Resolver struct {
-	OnResolve      func()
+	OnResolve      func(*ResolveResult)
 	seenResolved   concurrent.Map[string, struct{}]
 	resolveResults concurrent.CallGroup[*ResolveResult]
 	resolveNodes   concurrent.CallGroup[*ResolvedNode]
@@ -182,7 +182,7 @@ func (r *Resolver) Resolve(opts ResolveOptions) (*ResolveResult, error) {
 		return nil, annotateSpec(opts.Specifier, err)
 	}
 	if r.OnResolve != nil && r.markResolved(result.Specifier.String()) {
-		r.OnResolve()
+		r.OnResolve(result)
 	}
 	return &ResolveResult{
 		Specifier:   result.Specifier,
